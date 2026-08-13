@@ -1,0 +1,120 @@
+spring:
+  application:
+    name: bopos-service-ciclicos
+  main:
+    banner-mode: off
+  jackson:
+    default-property-inclusion: non_null
+
+server:
+  port: ${SERVER_PORT:8085}
+  shutdown: graceful
+
+# ---------------------------------------------------------------------------
+# Pipeline de archivos. Ninguna ruta esta codificada: se sobreescriben con
+# variables de entorno (CSV_WATCH_PATH, CSV_PROCESSED_PATH, ...) o con
+# argumentos --csv.watch-path=/data/input
+# ---------------------------------------------------------------------------
+csv:
+  # Entrada: CSV descargado desde el cliente web, destinado a las APK.
+  watch-path: ${CSV_WATCH_PATH:./input}
+  # Salida: CSV generado por la APK al cerrar el conteo, listo para subirse a
+  # BoposSuite. Debe ser un directorio distinto de watch-path.
+  upload-path: ${CSV_UPLOAD_PATH:./upload}
+  processed-path: ${CSV_PROCESSED_PATH:./processed}
+  failed-path: ${CSV_FAILED_PATH:./failed}
+  file-patterns:
+    - "*.csv"
+    - "*.CSV"
+  # WatchService nativo (Java NIO). Deshabilitarlo deja solo el barrido periodico,
+  # necesario en montajes de red o sistemas de archivos sin notificaciones.
+  watch-service-enabled: ${CSV_WATCH_SERVICE_ENABLED:true}
+  # Periodo del barrido de reconciliacion en milisegundos.
+  polling-ms: ${CSV_POLLING_MS:2000}
+  create-directories: true
+  # Tope de tamano del archivo de entrada (32 MiB). El contenido se carga completo en
+  # memoria y se serializa a un unico JSON. 0 deshabilita la comprobacion.
+  max-file-bytes: ${CSV_MAX_FILE_BYTES:33554432}
+  # Tope del CSV que devuelve una APK (8 MiB). Debe ser <= websocket.max-text-message-size,
+  # que es el limite del transporte y corta antes.
+  max-upload-bytes: ${CSV_MAX_UPLOAD_BYTES:8388608}
+  stability:
+    checks: 2
+    interval-ms: 500
+    lock-check: true
+    timeout-ms: 60000
+  intake:
+    queue-capacity: 500
+    workers: 2
+    offer-timeout-ms: 5000
+    # Intentos sobre un mismo archivo antes de dejar de procesarlo. Evita el reproceso
+    # en bucle de un archivo que falla y que tampoco se puede mover a cuarentena.
+    max-attempts: ${CSV_MAX_ATTEMPTS:3}
+  format:
+    # Coma: es el formato que exporta BoposSuite, confirmado contra ConteoCiclico_10090.csv.
+    # Con ";" el encabezado entero se parseaba como una sola columna y la APK recibia cada
+    # fila sin separar, perdiendo unidad de medida, lote, vencimiento y "Es Plantilla".
+    delimiter: ","
+    quote: "\""
+    charset: UTF-8
+    header: true
+    skip-empty-lines: true
+    trim-values: true
+    fail-on-malformed-row: false
+    message-type: CICLICOS_CSV
+    # Tope de filas por archivo. Acota la memoria del arbol de objetos. 0 lo deshabilita.
+    max-rows: ${CSV_MAX_ROWS:200000}
+
+# ---------------------------------------------------------------------------
+# Servidor WebSocket para las APK
+# ---------------------------------------------------------------------------
+websocket:
+  endpoint: ${WEBSOCKET_ENDPOINT:/socket}
+  allowed-origins:
+    - "*"
+  # Tamano maximo de un mensaje de texto, en ambos sentidos. Debe quedar holgadamente por
+  # encima de csv.max-upload-bytes por dos razones: el CSV viaja dentro de un JSON, que lo
+  # infla al escapar saltos de linea y comillas; y si el transporte corta primero, la APK
+  # recibe un cierre 1009 sin explicacion en lugar de un COUNT_RESULT_ACK con el motivo.
+  max-text-message-size: 12582912
+  max-session-buffer-size: 2097152
+  send-timeout-ms: 5000
+  heartbeat:
+    enabled: true
+    interval-ms: 20000
+    idle-timeout-ms: 90000
+  auth:
+    enabled: ${WEBSOCKET_AUTH_ENABLED:false}
+    token-param: token
+    client-id-param: clientId
+  ack:
+    enabled: ${WEBSOCKET_ACK_ENABLED:false}
+    timeout-ms: 30000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,ciclicos
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    root: INFO
+    "com.rh.bpc.ciclicos": ${LOG_LEVEL:INFO}
+
+# Catalogo de articulos que la APK pide para validar lo que escanea.
+# Prioridad: el CSV de "path" manda porque funciona sin red; si no existe, se consulta
+# articulo por articulo a getItemDetailForCycleCount.
+catalog:
+  # La ruta real se define en config/application.properties, que tiene prioridad
+  # sobre este archivo. Aqui solo un relativo neutro, como el resto de rutas.
+  path: ${CATALOG_PATH:./catalog}
+  file-name: ${CATALOG_FILE:CatalogoItemsConteoCiclico.csv}
+  soap-url: ${CATALOG_SOAP_URL:http://128.1.175.64:8080/webtools/control/SOAPService}
+  business-unit-reference-id: ${CATALOG_BUSINESS_UNIT:115}
+  timeout-ms: 20000
+  concurrency: 4
+  max-items: 2000

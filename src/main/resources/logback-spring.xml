@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Logging estructurado con SLF4J + Logback.
+
+  Cada linea lleva el contexto de la operacion (MDC): traceId, archivo, messageId,
+  clientId, sessionId y etapa del pipeline. Con eso se reconstruye el recorrido
+  completo de un CSV filtrando por un unico traceId.
+
+  Perfil por defecto: texto legible con contexto.
+  Perfil "json": una linea JSON por evento, apta para ingestion en ELK o Loki sin
+  dependencias adicionales.
+-->
+<configuration>
+
+    <property name="LOG_PATH" value="${LOG_PATH:-./logs}"/>
+    <property name="CONTEXT" value="traceId=%X{traceId:-} file=%X{file:-} stage=%X{stage:-} messageId=%X{messageId:-} clientId=%X{clientId:-}"/>
+
+    <springProfile name="!json">
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder>
+                <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} ${CONTEXT} - %msg%n</pattern>
+            </encoder>
+        </appender>
+    </springProfile>
+
+    <springProfile name="json">
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder>
+                <pattern>{"timestamp":"%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX}","level":"%level","logger":"%logger{40}","thread":"%thread","traceId":"%X{traceId:-}","file":"%X{file:-}","stage":"%X{stage:-}","messageId":"%X{messageId:-}","clientId":"%X{clientId:-}","sessionId":"%X{sessionId:-}","message":"%replace(%msg){'"','\\"'}"}%n</pattern>
+            </encoder>
+        </appender>
+    </springProfile>
+
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_PATH}/bopos-service-ciclicos.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_PATH}/bopos-service-ciclicos.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>2GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} ${CONTEXT} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="FILE"/>
+    </root>
+
+    <logger name="com.rh.bpc.ciclicos" level="INFO"/>
+</configuration>

@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Cliente de prueba - Bopos-service-ciclicos</title>
+    <style>
+        body { font-family: system-ui, sans-serif; margin: 24px; max-width: 900px; }
+        header { border-bottom: 1px solid #ddd; padding-bottom: 12px; margin-bottom: 16px; }
+        .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+        input { padding: 6px 8px; font-family: monospace; }
+        input#url { flex: 1; min-width: 320px; }
+        button { padding: 6px 14px; cursor: pointer; }
+        #estado { font-weight: bold; }
+        .on { color: #157347; }
+        .off { color: #b02a37; }
+        #log { background: #111; color: #d4d4d4; padding: 12px; height: 460px; overflow: auto;
+               font-family: monospace; font-size: 12px; white-space: pre-wrap; border-radius: 6px; }
+        .msg { color: #7ec699; }
+        .err { color: #ff8080; }
+        .sys { color: #9cdcfe; }
+        .out { color: #dcdcaa; }
+        fieldset { border: 1px solid #ddd; border-radius: 6px; margin-bottom: 16px; padding: 12px 16px; }
+        legend { font-weight: bold; padding: 0 6px; }
+        textarea { width: 100%; font-family: monospace; font-size: 13px; padding: 8px; box-sizing: border-box; }
+        input#nombre { flex: 1; min-width: 240px; }
+        .hint { color: #666; font-size: 13px; margin: 8px 0 0; }
+    </style>
+</head>
+<body>
+<header>
+    <h2>Cliente WebSocket de prueba</h2>
+    <p>Simula una APK conectada al servicio. Al copiar un CSV en el directorio vigilado, el JSON debe aparecer abajo.
+        El panel de abajo cubre el sentido contrario: devolver un conteo terminado.</p>
+</header>
+
+<div class="row">
+    <input id="url" value="ws://localhost:8085/socket?clientId=apk-prueba-01">
+    <button id="conectar">Conectar</button>
+    <button id="desconectar" disabled>Desconectar</button>
+    <button id="limpiar">Limpiar</button>
+</div>
+<div class="row">
+    <span>Estado: <span id="estado" class="off">desconectado</span></span>
+    <span>| Mensajes recibidos: <span id="contador">0</span></span>
+    <label><input type="checkbox" id="ack"> responder ACK</label>
+</div>
+
+<fieldset>
+    <legend>Devolver un conteo terminado (COUNT_RESULT_CSV)</legend>
+    <div class="row">
+        <input id="nombre" value="conteo-10090.csv" placeholder="nombre del archivo">
+        <button id="enviarConteo" disabled>Enviar conteo</button>
+    </div>
+    <textarea id="csv" rows="5">codigo;cantidad_contada
+1001;118
+1002;80
+1003;44</textarea>
+    <p class="hint">El servicio lo escribe en <code>csv.upload-path</code> con marca de tiempo y responde
+        <code>COUNT_RESULT_ACK</code>.</p>
+</fieldset>
+
+<div id="log"></div>
+
+<script>
+    let socket = null;
+    let recibidos = 0;
+
+    const $ = (id) => document.getElementById(id);
+
+    function log(texto, clase) {
+        const linea = document.createElement('div');
+        linea.className = clase || 'sys';
+        linea.textContent = '[' + new Date().toLocaleTimeString() + '] ' + texto;
+        $('log').appendChild(linea);
+        $('log').scrollTop = $('log').scrollHeight;
+    }
+
+    function setEstado(conectado) {
+        $('estado').textContent = conectado ? 'conectado' : 'desconectado';
+        $('estado').className = conectado ? 'on' : 'off';
+        $('conectar').disabled = conectado;
+        $('desconectar').disabled = !conectado;
+        $('enviarConteo').disabled = !conectado;
+    }
+
+    $('conectar').onclick = () => {
+        socket = new WebSocket($('url').value);
+
+        socket.onopen = () => {
+            setEstado(true);
+            log('conexion establecida');
+        };
+
+        socket.onmessage = (evento) => {
+            recibidos++;
+            $('contador').textContent = recibidos;
+            try {
+                const mensaje = JSON.parse(evento.data);
+                if (mensaje.type === 'COUNT_RESULT_ACK') {
+                    const detalle = mensaje.status === 'OK'
+                        ? 'archivo generado: ' + mensaje.file
+                        : 'motivo: ' + mensaje.reason;
+                    log('respuesta al conteo enviado -> ' + mensaje.status + ', ' + detalle,
+                        mensaje.status === 'OK' ? 'msg' : 'err');
+                    return;
+                }
+                log('mensaje ' + mensaje.messageId + ' tipo=' + mensaje.type
+                    + ' archivo=' + mensaje.sourceFile + ' registros=' + mensaje.recordCount, 'msg');
+                log(JSON.stringify(mensaje, null, 2), 'msg');
+                if ($('ack').checked && mensaje.messageId) {
+                    socket.send(JSON.stringify({ type: 'ACK', messageId: mensaje.messageId }));
+                    log('ACK enviado para ' + mensaje.messageId);
+                }
+            } catch (e) {
+                log('payload no JSON: ' + evento.data, 'err');
+            }
+        };
+
+        socket.onerror = () => log('error de conexion', 'err');
+
+        socket.onclose = (evento) => {
+            setEstado(false);
+            log('conexion cerrada codigo=' + evento.code);
+        };
+    };
+
+    $('enviarConteo').onclick = () => {
+        if (!socket || socket.readyState !== WebSocket.OPEN) {
+            log('no hay conexion abierta', 'err');
+            return;
+        }
+        const mensaje = {
+            type: 'COUNT_RESULT_CSV',
+            messageId: 'prueba-' + Date.now(),
+            fileName: $('nombre').value,
+            content: $('csv').value.endsWith('\n') ? $('csv').value : $('csv').value + '\n'
+        };
+        socket.send(JSON.stringify(mensaje));
+        log('conteo enviado messageId=' + mensaje.messageId + ' archivo=' + mensaje.fileName
+            + ' bytes=' + mensaje.content.length, 'out');
+    };
+
+    $('desconectar').onclick = () => socket && socket.close();
+    $('limpiar').onclick = () => { $('log').innerHTML = ''; recibidos = 0; $('contador').textContent = '0'; };
+</script>
+</body>
+</html>

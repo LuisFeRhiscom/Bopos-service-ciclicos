@@ -1,0 +1,5 @@
+{"properties": [{
+  "name": "csv.upload-path",
+  "type": "java.lang.String",
+  "description": "A description for 'csv.upload-path'"
+}]}

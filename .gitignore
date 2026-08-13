@@ -1,0 +1,9 @@
+target/
+logs/
+input/
+upload/
+processed/
+failed/
+*.log
+.idea/
+*.iml
