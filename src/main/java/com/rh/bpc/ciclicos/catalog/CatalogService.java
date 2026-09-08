@@ -89,20 +89,20 @@ public class CatalogService {
         }
 
         if (!itemDetailClient.isConfigured()) {
-            throw new CatalogUnavailableException(
+            throw new CatalogUnavailableException(CatalogReason.SIN_CONFIGURAR,
                     "no hay CSV de catalogo en " + (archivo == null ? "(sin configurar)" : archivo)
                             + " y el servicio de BoposSuite no esta configurado");
         }
 
         List<String> pedidos = normalizarSolicitud(solicitados);
         if (pedidos.isEmpty()) {
-            throw new CatalogUnavailableException(
+            throw new CatalogUnavailableException(CatalogReason.SIN_CSV_NI_CONEXION,
                     "no hay CSV de catalogo y la solicitud no indica que articulos consultar");
         }
 
         Resultado desdeServicio = consultarServicio(pedidos);
         if (desdeServicio.items().isEmpty()) {
-            throw new CatalogUnavailableException(
+            throw new CatalogUnavailableException(CatalogReason.SIN_CSV_NI_CONEXION,
                     "BoposSuite no resolvio ninguno de los " + pedidos.size() + " articulos solicitados");
         }
         log.info("Catalogo entregado desde BoposSuite resueltos={} sinResolver={}",
@@ -149,9 +149,9 @@ public class CatalogService {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new CatalogUnavailableException("consulta de catalogo interrumpida");
+            throw new CatalogUnavailableException(CatalogReason.SERVICIO_RECHAZO, "consulta de catalogo interrumpida");
         } catch (Exception e) {
-            throw new CatalogUnavailableException("fallo consultando BoposSuite: " + e);
+            throw new CatalogUnavailableException(CatalogReason.SERVICIO_RECHAZO, "fallo consultando BoposSuite: " + e);
         } finally {
             pool.shutdown();
         }
