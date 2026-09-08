@@ -118,3 +118,11 @@ catalog:
   timeout-ms: 20000
   concurrency: 4
   max-items: 2000
+  # Segundo archivo: los articulos de los documentos de la tienda, que es con lo que se
+  # coteja el conteo abierto. Cambia con cada documento, mientras que el catalogo completo
+  # casi nunca, por eso son rutas separadas.
+  document-path: ${CATALOG_DOCUMENT_PATH:./catalog-documento}
+  document-file-name: ${CATALOG_DOCUMENT_FILE:CatalogoItemsDocumentosCiclicos.csv}
+  document-status: ${CATALOG_DOCUMENT_STATUS:OPEN}
+  # Tope del servidor. Pedir mas no trae mas.
+  page-size: ${CATALOG_PAGE_SIZE:500}

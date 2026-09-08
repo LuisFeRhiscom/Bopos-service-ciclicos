@@ -37,6 +37,32 @@ public class CatalogProperties {
     private int maxItems = 2000;
 
     /**
+     * Directorio del CSV del catalogo por documento.
+     *
+     * <p>Va aparte del catalogo completo porque son dos archivos con vidas distintas: el
+     * del documento cambia con cada conteo y el completo casi nunca.</p>
+     */
+    private Path documentPath;
+
+    /** Nombre exacto del archivo dentro de {@link #documentPath}. */
+    private String documentFileName = "CatalogoItemsDocumentosCiclicos.csv";
+
+    /** Estado de los documentos que se piden a getCycleCountItemCatalog. */
+    private String documentStatus = "OPEN";
+
+    /**
+     * Articulos por pagina al recorrer el catalogo completo.
+     *
+     * <p>El servidor topa en {@value #MAX_PAGE_SIZE}: pedir mas devuelve esa cantidad
+     * igualmente y recalcula totalPages, asi que se recorta aqui para que el conteo de
+     * paginas del log coincida con el que hace el servidor.</p>
+     */
+    private int pageSize = MAX_PAGE_SIZE;
+
+    /** Tope que impone BoposSuite, verificado contra el servidor. */
+    private static final int MAX_PAGE_SIZE = 500;
+
+    /**
      * Delimitador del CSV de catalogo. Va aparte del de los conteos porque son archivos
      * distintos: BoposSuite exporta los conteos con coma y el catalogo con punto y coma.
      */
@@ -104,6 +130,43 @@ public class CatalogProperties {
 
     public void setDelimiter(char delimiter) {
         this.delimiter = delimiter;
+    }
+
+    public Path getDocumentPath() {
+        return documentPath;
+    }
+
+    public void setDocumentPath(Path documentPath) {
+        this.documentPath = documentPath;
+    }
+
+    public String getDocumentFileName() {
+        return documentFileName;
+    }
+
+    public void setDocumentFileName(String documentFileName) {
+        this.documentFileName = documentFileName;
+    }
+
+    public String getDocumentStatus() {
+        return documentStatus;
+    }
+
+    public void setDocumentStatus(String documentStatus) {
+        this.documentStatus = documentStatus;
+    }
+
+    public int getPageSize() {
+        return pageSize;
+    }
+
+    public void setPageSize(int pageSize) {
+        this.pageSize = Math.max(1, Math.min(pageSize, MAX_PAGE_SIZE));
+    }
+
+    /** Ruta completa del CSV por documento, o null si no se configuro el directorio. */
+    public Path resolvedDocumentFile() {
+        return documentPath == null ? null : documentPath.resolve(documentFileName);
     }
 
     /** Ruta completa del CSV, o null si no se configuro el directorio. */
