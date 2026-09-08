@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+ <soapenv:Body>
+  <ns1:getItemDetailForCycleCountResponse xmlns:ns1="http://ofbiz.apache.org/service/">
+   <responseMessage xsi:type="xsd:string">success</responseMessage>
+   <successMessage xsi:type="xsd:string">Item detail page has been successfully obtained, done !.</successMessage>
+   <inventoryResponseCode xsi:type="xsd:string">01</inventoryResponseCode>
+   <inventoryResponseMessage xsi:type="xsd:string">Item detail page has been successfully obtained, done !.</inventoryResponseMessage>
+   <itemId xsi:type="xsd:string">all</itemId>
+   <itemDetailList>
+<itemDetailList xsi:type="ns2:Map" xmlns:ns2="http://xml.apache.org/xml-soap">
+     <item>
+      <key xsi:type="xsd:string">itemId</key>
+      <value xsi:type="xsd:string">100000</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">name</key>
+      <value xsi:type="xsd:string">PROTEC LAB MINI KIWI-LIMON  BAR CHAP ICE UND    K</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">description</key>
+      <value xsi:type="xsd:string">PROTEC LAB MINI KIWI-LIMON  BAR CHAP ICE UND    KIWI-LI</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">barCode</key>
+      <value xsi:type="xsd:string">8130000075</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">unitOfMeasureCode</key>
+      <value xsi:type="xsd:string">RHISCOM:PZA</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">categoryId</key>
+      <value xsi:type="xsd:string">10000</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">categoryName</key>
+      <value xsi:type="xsd:string">Items</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">controlled</key>
+      <value xsi:type="xsd:string">N</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">citotoxic</key>
+      <value xsi:type="xsd:string">N</value>
+     </item>
+    </itemDetailList>
+<itemDetailList xsi:type="ns3:Map" xmlns:ns3="http://xml.apache.org/xml-soap">
+     <item>
+      <key xsi:type="xsd:string">itemId</key>
+      <value xsi:type="xsd:string">100003</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">name</key>
+      <value xsi:type="xsd:string">DUCHA INTIMA   PRIMA BOL X 1</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">description</key>
+      <value xsi:type="xsd:string">DUCHA INTIMA   PRIMA BOL X 1</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">barCode</key>
+      <value xsi:type="xsd:string">7707270363776</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">unitOfMeasureCode</key>
+      <value xsi:type="xsd:string">RHISCOM:FCO</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">categoryId</key>
+      <value xsi:type="xsd:string">10000</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">categoryName</key>
+      <value xsi:type="xsd:string">Items</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">controlled</key>
+      <value xsi:type="xsd:string">N</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">citotoxic</key>
+      <value xsi:type="xsd:string">N</value>
+     </item>
+    </itemDetailList>
+   </itemDetailList>
+   <hasNextPage xsi:type="xsd:boolean">true</hasNextPage>
+   <pageNumber xsi:type="xsd:string">1</pageNumber>
+   <pageSize xsi:type="xsd:string">2</pageSize>
+   <totalItems xsi:type="xsd:unsignedInt">40686</totalItems>
+   <totalPages xsi:type="xsd:int">20343</totalPages>
+  </ns1:getItemDetailForCycleCountResponse>
+ </soapenv:Body>
+</soapenv:Envelope>

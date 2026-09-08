@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+ <soapenv:Body>
+  <ns1:getCycleCountItemCatalogResponse xmlns:ns1="http://ofbiz.apache.org/service/">
+   <responseMessage xsi:type="xsd:string">success</responseMessage>
+   <successMessage xsi:type="xsd:string">Cycle Count item catalog has been successfully obtained, done !.</successMessage>
+   <inventoryResponseCode xsi:type="xsd:string">01</inventoryResponseCode>
+   <inventoryResponseMessage xsi:type="xsd:string">Cycle Count item catalog has been successfully obtained, done !.</inventoryResponseMessage>
+   <itemCatalogList>
+<itemCatalogList xsi:type="ns2:Map" xmlns:ns2="http://xml.apache.org/xml-soap">
+     <item>
+      <key xsi:type="xsd:string">itemId</key>
+      <value xsi:type="xsd:string">17531</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">name</key>
+      <value xsi:type="xsd:string">HOM 388919 ATROPINA SULFATO 1MG/ML SOL INY  AMP X</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">description</key>
+      <value xsi:type="xsd:string">HOM 388919 ATROPINA SULFATO 1MG/ML SOL INY  AMP X 1ML R</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">barCode</key>
+      <value xsi:type="xsd:string">7707234230069</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">unitOfMeasureCode</key>
+      <value xsi:type="xsd:string">RHISCOM:AMP</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">categoryId</key>
+      <value xsi:type="xsd:string">10000</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">categoryName</key>
+      <value xsi:type="xsd:string">Items</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">controlled</key>
+      <value xsi:type="xsd:string">N</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">citotoxic</key>
+      <value xsi:type="xsd:string">N</value>
+     </item>
+    </itemCatalogList>
+<itemCatalogList xsi:type="ns3:Map" xmlns:ns3="http://xml.apache.org/xml-soap">
+     <item>
+      <key xsi:type="xsd:string">itemId</key>
+      <value xsi:type="xsd:string">17697</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">name</key>
+      <value xsi:type="xsd:string">BICARBONATO DE NA SUSTANCIA PURA POLV  BOL X 400G</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">description</key>
+      <value xsi:type="xsd:string">BICARBONATO DE NA SUSTANCIA PURA POLV  BOL X 400GR CIFA</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">barCode</key>
+      <value xsi:type="xsd:string">7707069713232</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">unitOfMeasureCode</key>
+      <value xsi:type="xsd:string">RHISCOM:SOB</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">categoryId</key>
+      <value xsi:type="xsd:string">10000</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">categoryName</key>
+      <value xsi:type="xsd:string">Items</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">controlled</key>
+      <value xsi:type="xsd:string">N</value>
+     </item>
+     <item>
+      <key xsi:type="xsd:string">citotoxic</key>
+      <value xsi:type="xsd:string">N</value>
+     </item>
+    </itemCatalogList>
+   </itemCatalogList>
+  </ns1:getCycleCountItemCatalogResponse>
+ </soapenv:Body>
+</soapenv:Envelope>
