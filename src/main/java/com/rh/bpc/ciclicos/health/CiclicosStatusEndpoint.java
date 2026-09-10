@@ -2,6 +2,8 @@ package com.rh.bpc.ciclicos.health;
 
 import com.rh.bpc.ciclicos.config.CsvProperties;
 import com.rh.bpc.ciclicos.dto.ServiceStatus;
+import com.rh.bpc.ciclicos.pending.PendingMessageStore;
+import com.rh.bpc.ciclicos.upload.CountUploadService;
 import com.rh.bpc.ciclicos.watcher.CsvWatcherService;
 import com.rh.bpc.ciclicos.watcher.FileIntakeQueue;
 import com.rh.bpc.ciclicos.websocket.ClientSessionManager;
@@ -23,13 +25,19 @@ public class CiclicosStatusEndpoint {
     private final FileIntakeQueue intakeQueue;
     private final ClientSessionManager sessionManager;
     private final Optional<CsvWatcherService> watcher;
+    private final Optional<PendingMessageStore> pendingStore;
+    private final Optional<CountUploadService> uploadService;
 
     public CiclicosStatusEndpoint(CsvProperties properties, FileIntakeQueue intakeQueue,
-                                  ClientSessionManager sessionManager, Optional<CsvWatcherService> watcher) {
+                                  ClientSessionManager sessionManager, Optional<CsvWatcherService> watcher,
+                                  Optional<PendingMessageStore> pendingStore,
+                                  Optional<CountUploadService> uploadService) {
         this.properties = properties;
         this.intakeQueue = intakeQueue;
         this.sessionManager = sessionManager;
         this.watcher = watcher;
+        this.pendingStore = pendingStore;
+        this.uploadService = uploadService;
     }
 
     @ReadOperation
@@ -44,6 +52,8 @@ public class CiclicosStatusEndpoint {
                 intakeQueue.inFlight(),
                 intakeQueue.exhausted(),
                 sessionManager.activeCount(),
+                pendingStore.map(PendingMessageStore::size).orElse(0),
+                uploadService.map(CountUploadService::pendingCount).orElse(0),
                 sessionManager.describeClients());
     }
 }

@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rh.bpc.ciclicos.config.CsvProperties;
 import com.rh.bpc.ciclicos.config.WebSocketProperties;
 import com.rh.bpc.ciclicos.dto.CountResult;
+import com.rh.bpc.ciclicos.config.UploadProperties;
+import com.rh.bpc.ciclicos.upload.CountUploadService;
 import com.rh.bpc.ciclicos.exceptions.UploadException;
 import com.rh.bpc.ciclicos.filemanager.UploadWriter;
 import com.rh.bpc.ciclicos.metrics.ProcessingMetrics;
@@ -18,6 +20,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,7 +62,13 @@ class CountResultReceiverTest {
             escrito.set(result);
             return Path.of("/salida/conteo_20260805-173000-000.csv");
         };
-        receiver = new CountResultReceiver(writer, csvProperties, new WebSocketProperties(), metrics, objectMapper);
+        receiver = receptor(writer);
+    }
+
+    /** Sin subida automatica: los casos de este test son sobre la escritura del archivo. */
+    private CountResultReceiver receptor(UploadWriter writer) {
+        return new CountResultReceiver(writer, Optional.<CountUploadService>empty(), csvProperties,
+                new WebSocketProperties(), new UploadProperties(), metrics, objectMapper);
     }
 
     private JsonNode mensaje(String json) {
@@ -134,9 +143,9 @@ class CountResultReceiverTest {
 
     @Test
     void informaALaApkCuandoLaEscrituraFalla() {
-        receiver = new CountResultReceiver(result -> {
+        receiver = receptor(result -> {
             throw new UploadException("disco lleno");
-        }, csvProperties, new WebSocketProperties(), metrics, objectMapper);
+        });
 
         receiver.receive(mensaje("""
                 {"type":"COUNT_RESULT_CSV","messageId":"msg-5","fileName":"c.csv","content":"a;b\\n"}"""),

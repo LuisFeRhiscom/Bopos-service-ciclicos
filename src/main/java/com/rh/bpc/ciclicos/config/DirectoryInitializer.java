@@ -19,9 +19,14 @@ public class DirectoryInitializer {
     private static final Logger log = LoggerFactory.getLogger(DirectoryInitializer.class);
 
     private final CsvProperties properties;
+    private final WebSocketProperties webSocketProperties;
+    private final UploadProperties uploadProperties;
 
-    public DirectoryInitializer(CsvProperties properties) {
+    public DirectoryInitializer(CsvProperties properties, WebSocketProperties webSocketProperties,
+                                UploadProperties uploadProperties) {
         this.properties = properties;
+        this.webSocketProperties = webSocketProperties;
+        this.uploadProperties = uploadProperties;
     }
 
     @PostConstruct
@@ -38,6 +43,27 @@ public class DirectoryInitializer {
         rejectIfSameAsWatch(watch, upload, "csv.upload-path");
         rejectIfSameAsWatch(watch, processed, "csv.processed-path");
         rejectIfSameAsWatch(watch, failed, "csv.failed-path");
+
+        WebSocketProperties.Pending pending = webSocketProperties.getPending();
+        if (pending.isEnabled()) {
+            Path spool = normalize(pending.getPath());
+            ensureDirectory(spool, "websocket.pending.path");
+            rejectIfSameAsWatch(watch, spool, "websocket.pending.path");
+            log.info("Retencion de pendientes activa path={} retencionMs={} maxMensajes={}",
+                    spool, pending.getRetentionMs(), pending.getMaxMessages());
+        } else {
+            log.warn("websocket.pending.enabled=false: un conteo difundido sin APK conectadas se pierde");
+        }
+
+        if (uploadProperties.isEnabled()) {
+            Path spool = normalize(uploadProperties.getSpoolPath());
+            ensureDirectory(spool, "count-upload.spool-path");
+            rejectIfSameAsWatch(watch, spool, "count-upload.spool-path");
+            log.info("Subida automatica a BoposSuite activa spool={} reintentos={} intervaloMs={}",
+                    spool, uploadProperties.getMaxAttempts(), uploadProperties.getRetryIntervalMs());
+        } else {
+            log.warn("count-upload.enabled=false: el operador sube a mano los conteos que devuelven las APK");
+        }
 
         log.info("Servicio Bopos-service-ciclicos inicializado watchPath={} uploadPath={} processedPath={} "
                         + "failedPath={} watchService={} pollingMs={}",

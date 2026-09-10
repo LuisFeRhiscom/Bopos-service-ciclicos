@@ -4,32 +4,46 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.rh.bpc.ciclicos.config.CsvProperties;
+import com.rh.bpc.ciclicos.config.UploadProperties;
 import com.rh.bpc.ciclicos.config.WebSocketProperties;
 import com.rh.bpc.ciclicos.dto.CountResult;
 import com.rh.bpc.ciclicos.exceptions.UploadException;
 import com.rh.bpc.ciclicos.filemanager.UploadWriter;
 import com.rh.bpc.ciclicos.metrics.ProcessingMetrics;
 import com.rh.bpc.ciclicos.models.ClientConnection;
+import com.rh.bpc.ciclicos.upload.CountUploadOutcome;
+import com.rh.bpc.ciclicos.upload.CountUploadService;
 import com.rh.bpc.ciclicos.util.LogFields;
 import jakarta.annotation.PostConstruct;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.file.Path;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
 
 /**
- * Recibe el conteo terminado que devuelve una APK y lo deja en el directorio de salida.
+ * Recibe el conteo terminado que devuelve una APK, lo deja en el directorio de salida y
+ * lo encamina hacia BoposSuite.
  *
  * <p>Es la mitad de subida del flujo offline: el CSV descargado baja al dispositivo por
- * {@link BroadcastService} y el conteo resuelto vuelve por aqui, listo para que el
- * operador lo cargue en BoposSuite.</p>
+ * {@link BroadcastService} y el conteo resuelto vuelve por aqui.</p>
  *
  * <p>Siempre responde a la APK, tanto si acepta como si rechaza. Sin esa confirmacion el
  * dispositivo no puede distinguir "entregado" de "perdido", y la unica salida sensata
  * seria reenviar a ciegas o dar el conteo por bueno sin estarlo.</p>
+ *
+ * <p>La subida a BoposSuite no corre en este hilo. Es el hilo del contenedor que atiende
+ * a esa APK, y encadenar dos llamadas SOAP en el dejaria su sesion muda mientras duren.
+ * El ACK espera el desenlace como mucho {@code count-upload.reply-timeout-ms}; lo que
+ * tarde mas se responde como encolado y termina en un
+ * {@link CountUploadNotifier#MESSAGE_TYPE}.</p>
  */
 @Component
 public class CountResultReceiver {
@@ -42,17 +56,22 @@ public class CountResultReceiver {
     public static final String RESPONSE_TYPE = "COUNT_RESULT_ACK";
 
     private final UploadWriter uploadWriter;
+    private final Optional<CountUploadService> uploadService;
     private final CsvProperties csvProperties;
     private final WebSocketProperties webSocketProperties;
+    private final UploadProperties uploadProperties;
     private final ProcessingMetrics metrics;
     private final ObjectMapper objectMapper;
 
-    public CountResultReceiver(UploadWriter uploadWriter, CsvProperties csvProperties,
-                               WebSocketProperties webSocketProperties, ProcessingMetrics metrics,
+    public CountResultReceiver(UploadWriter uploadWriter, Optional<CountUploadService> uploadService,
+                               CsvProperties csvProperties, WebSocketProperties webSocketProperties,
+                               UploadProperties uploadProperties, ProcessingMetrics metrics,
                                ObjectMapper objectMapper) {
         this.uploadWriter = uploadWriter;
+        this.uploadService = uploadService;
         this.csvProperties = csvProperties;
         this.webSocketProperties = webSocketProperties;
+        this.uploadProperties = uploadProperties;
         this.metrics = metrics;
         this.objectMapper = objectMapper;
     }
@@ -89,25 +108,59 @@ public class CountResultReceiver {
 
         try {
             CountResult result = new CountResult(connection.clientId(), text(message, "fileName"),
-                    message.path("content").asText(""), messageId);
+                    message.path("content").asText(""), messageId,
+                    message.path("inventoryXml").asText(""),
+                    text(message, "businessUnitReferenceId"),
+                    text(message, "physicalCountDocumentId"));
             validate(result);
 
+            // El CSV se escribe antes de intentar nada: si el conteo llego, no se pierde
+            // aunque BoposSuite este caido.
             Path written = uploadWriter.write(result);
             metrics.recordUploadReceived();
-            reply(connection, messageId, "OK", written.getFileName().toString(), null);
+
+            CountUploadOutcome desenlace = subir(result, written, messageId);
+            reply(connection, messageId, "OK", written.getFileName().toString(), null, desenlace, written);
 
         } catch (UploadException e) {
             metrics.recordUploadFailure();
             log.error("No se pudo guardar el conteo devuelto por la APK error={}", e.toString(), e);
-            reply(connection, messageId, "ERROR", null, e.getMessage());
+            reply(connection, messageId, "ERROR", null, e.getMessage(), null, null);
         } catch (RuntimeException e) {
             // Red de seguridad: cualquier error inesperado se contiene aqui.
             metrics.recordUploadFailure();
             log.error("Error inesperado procesando el conteo devuelto error={}", e.toString(), e);
-            reply(connection, messageId, "ERROR", null, e.toString());
+            reply(connection, messageId, "ERROR", null, e.toString(), null, null);
         } finally {
             MDC.remove(LogFields.MESSAGE_ID);
             MDC.remove(LogFields.CLIENT_ID);
+        }
+    }
+
+    /**
+     * Encamina el conteo hacia BoposSuite y espera el desenlace lo justo para poder
+     * contarselo a la APK en el mismo ACK.
+     */
+    private CountUploadOutcome subir(CountResult result, Path escrito, String messageId) {
+        if (uploadService.isEmpty()) {
+            return CountUploadOutcome.enArchivo("la subida automatica esta deshabilitada");
+        }
+        CountUploadService servicio = uploadService.get();
+        CompletableFuture<CountUploadOutcome> subida = servicio.submit(result, escrito);
+        try {
+            return subida.get(uploadProperties.getReplyTimeoutMs(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            servicio.notifyOnCompletion(subida, result.clientId(), messageId, escrito);
+            return CountUploadOutcome.enCola("la subida sigue en curso, el resultado llegara en un "
+                    + CountUploadNotifier.MESSAGE_TYPE);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            servicio.notifyOnCompletion(subida, result.clientId(), messageId, escrito);
+            return CountUploadOutcome.enCola("la subida sigue en curso");
+        } catch (ExecutionException e) {
+            // El servicio no deberia completar con error; si lo hace, el CSV esta en disco.
+            log.error("La subida termino con error inesperado error={}", e.toString(), e);
+            return CountUploadOutcome.enArchivo(String.valueOf(e.getCause()));
         }
     }
 
@@ -128,10 +181,14 @@ public class CountResultReceiver {
         }
     }
 
-    private void reply(ClientConnection connection, String messageId, String status, String file, String reason) {
+    private void reply(ClientConnection connection, String messageId, String status, String file,
+                       String reason, CountUploadOutcome desenlace, Path escrito) {
         ObjectNode response = objectMapper.createObjectNode();
         response.put("type", RESPONSE_TYPE);
         response.put("status", status);
+        if (desenlace != null) {
+            CountUploadReplies.write(response, desenlace, escrito);
+        }
         if (messageId != null) {
             response.put("messageId", messageId);
         }

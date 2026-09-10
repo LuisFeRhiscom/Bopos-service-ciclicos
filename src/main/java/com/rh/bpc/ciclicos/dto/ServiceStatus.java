@@ -7,5 +7,6 @@ import java.util.List;
  */
 public record ServiceStatus(boolean watcherRunning, String watchPath, String uploadPath, String processedPath,
                             String failedPath, int queueDepth, int inFlight, int exhaustedFiles,
-                            int connectedClients, List<ClientInfo> clients) {
+                            int connectedClients, int pendingMessages, int pendingUploads,
+                            List<ClientInfo> clients) {
 }

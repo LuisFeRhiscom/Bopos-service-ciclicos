@@ -5,6 +5,14 @@ spring:
     banner-mode: off
   jackson:
     default-property-inclusion: non_null
+  task:
+    scheduling:
+      pool:
+        # Cuatro tareas periodicas comparten este pool: barrido del directorio,
+        # mantenimiento de conexiones, reenvio de pendientes y reintento de subidas. El
+        # reintento de subidas llama a BoposSuite y puede tardar; con un solo hilo (el
+        # valor por defecto de Spring) retrasaria a las otras tres.
+        size: ${SCHEDULING_POOL_SIZE:4}
 
 server:
   port: ${SERVER_PORT:8085}
