@@ -24,13 +24,14 @@
         textarea { width: 100%; font-family: monospace; font-size: 13px; padding: 8px; box-sizing: border-box; }
         input#nombre { flex: 1; min-width: 240px; }
         .hint { color: #666; font-size: 13px; margin: 8px 0 0; }
+        .row.separada { margin-top: 12px; }
     </style>
 </head>
 <body>
 <header>
     <h2>Cliente WebSocket de prueba</h2>
     <p>Simula una APK conectada al servicio. Al copiar un CSV en el directorio vigilado, el JSON debe aparecer abajo.
-        El panel de abajo cubre el sentido contrario: devolver un conteo terminado.</p>
+        El panel de abajo cubre el sentido contrario: devolver un conteo terminado, con o sin subida a BoposSuite.</p>
 </header>
 
 <div class="row">
@@ -55,8 +56,16 @@
 1001;118
 1002;80
 1003;44</textarea>
-    <p class="hint">El servicio lo escribe en <code>csv.upload-path</code> con marca de tiempo y responde
-        <code>COUNT_RESULT_ACK</code>.</p>
+    <div class="row separada">
+        <label><input type="checkbox" id="subir"> subir a BoposSuite (envia inventoryXml)</label>
+        <input id="tienda" value="115" size="6" placeholder="tienda">
+        <input id="documento" value="10072" size="8" placeholder="documento">
+    </div>
+    <textarea id="xml" rows="4" disabled>&lt;Inventory&gt;&lt;MessageID&gt;prueba&lt;/MessageID&gt;&lt;/Inventory&gt;</textarea>
+    <p class="hint">Sin <code>inventoryXml</code> el conteo solo se escribe en <code>csv.upload-path</code> y lo sube
+        el operador. Con el, el servicio llama a <code>updateCycleCountDocumentDetail</code> y cierra el documento si
+        no hay articulos desviados. El desenlace viaja en el <code>COUNT_RESULT_ACK</code>; si la subida tarda mas de
+        <code>count-upload.reply-timeout-ms</code>, llega despues en un <code>COUNT_UPLOAD_RESULT</code>.</p>
 </fieldset>
 
 <div id="log"></div>
@@ -73,6 +82,34 @@
         linea.textContent = '[' + new Date().toLocaleTimeString() + '] ' + texto;
         $('log').appendChild(linea);
         $('log').scrollTop = $('log').scrollHeight;
+    }
+
+    /**
+     * Traduce los campos de subida que trae el ACK y el aviso tardio. Los dos mensajes
+     * llevan exactamente los mismos, asi que se leen en un solo sitio.
+     */
+    function registrarDesenlace(m) {
+        if (!m.destino) {
+            return;
+        }
+        if (m.destino === 'BOPOSSUITE') {
+            log('  subido a BoposSuite, documento ' + (m.cerrado ? 'cerrado' : 'abierto')
+                + ' | actualizados=' + m.actualizados + ' insertados=' + m.insertados
+                + ' descartados=' + m.descartados, m.cerrado ? 'msg' : 'out');
+        } else if (m.destino === 'EN_COLA') {
+            log('  en cola de reintento: ' + (m.detalle || 'sin detalle'), 'out');
+        } else {
+            log('  queda en la carpeta para gestion manual: ' + (m.detalle || 'sin detalle'), 'err');
+        }
+        if (m.desviados && m.desviados.length) {
+            log('  hay que recontar ' + m.desviados.length + ' articulos: ' + m.desviados.join(', '), 'out');
+        }
+        if (m.fallidos && m.fallidos.length) {
+            log('  BoposSuite no pudo procesar: ' + m.fallidos.join(', '), 'err');
+        }
+        if (m.path) {
+            log('  archivo: ' + m.path, 'sys');
+        }
     }
 
     function setEstado(conectado) {
@@ -97,11 +134,18 @@
             try {
                 const mensaje = JSON.parse(evento.data);
                 if (mensaje.type === 'COUNT_RESULT_ACK') {
-                    const detalle = mensaje.status === 'OK'
-                        ? 'archivo generado: ' + mensaje.file
-                        : 'motivo: ' + mensaje.reason;
-                    log('respuesta al conteo enviado -> ' + mensaje.status + ', ' + detalle,
+                    if (mensaje.status !== 'OK') {
+                        log('respuesta al conteo enviado -> ERROR, motivo: ' + mensaje.reason, 'err');
+                        return;
+                    }
+                    log('respuesta al conteo enviado -> OK, archivo generado: ' + mensaje.file, 'msg');
+                    registrarDesenlace(mensaje);
+                    return;
+                }
+                if (mensaje.type === 'COUNT_UPLOAD_RESULT') {
+                    log('desenlace tardio de la subida (messageId=' + mensaje.messageId + ')',
                         mensaje.status === 'OK' ? 'msg' : 'err');
+                    registrarDesenlace(mensaje);
                     return;
                 }
                 log('mensaje ' + mensaje.messageId + ' tipo=' + mensaje.type
@@ -135,10 +179,24 @@
             fileName: $('nombre').value,
             content: $('csv').value.endsWith('\n') ? $('csv').value : $('csv').value + '\n'
         };
+        if ($('subir').checked && $('xml').value.trim()) {
+            mensaje.inventoryXml = $('xml').value.trim();
+            mensaje.businessUnitReferenceId = $('tienda').value;
+            mensaje.physicalCountDocumentId = $('documento').value;
+        }
         socket.send(JSON.stringify(mensaje));
         log('conteo enviado messageId=' + mensaje.messageId + ' archivo=' + mensaje.fileName
-            + ' bytes=' + mensaje.content.length, 'out');
+            + ' bytes=' + mensaje.content.length
+            + (mensaje.inventoryXml ? ' con inventoryXml (documento ' + mensaje.physicalCountDocumentId + ')'
+                                    : ' sin inventoryXml'), 'out');
     };
+
+    $('subir').onchange = () => {
+        $('xml').disabled = !$('subir').checked;
+        $('tienda').disabled = !$('subir').checked;
+        $('documento').disabled = !$('subir').checked;
+    };
+    $('subir').onchange();
 
     $('desconectar').onclick = () => socket && socket.close();
     $('limpiar').onclick = () => { $('log').innerHTML = ''; recibidos = 0; $('contador').textContent = '0'; };

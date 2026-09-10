@@ -21,10 +21,13 @@ un directorio a cada lado.
 
 1. recibe por WebSocket el CSV que genera la APK al cerrar el conteo,
 2. lo valida y lo escribe de forma atómica en el directorio de salida,
-3. confirma el resultado a la APK.
+3. lo sube a BoposSuite y cierra el documento si no hay artículos desviados,
+4. confirma el resultado a la APK.
 
-El servicio nunca habla directamente con BoposSuite: el transporte hacia el servidor lo hace
-siempre el operador desde el navegador, descargando y subiendo. Por eso el flujo se llama offline.
+El flujo se llama offline por el dispositivo, no por el PC: la APK trabaja sin red y el servicio es
+quien cruza esa frontera. Del lado del servidor sí habla con BoposSuite por SOAP, para el catálogo
+de artículos y para devolver el conteo. Lo que la APK devuelve se escribe siempre en disco antes de
+intentar nada, así que el camino manual sigue existiendo cuando BoposSuite no está.
 
 No depende de ningún otro microservicio del sistema: no hereda del `pom.xml` padre, no consulta
 Eureka/Config Server, no usa base de datos y no requiere que otro proceso esté vivo para arrancar.
@@ -40,7 +43,8 @@ adaptadores intercambiables.
 | `FileParser` | `CsvParser` | `TxtParser`, `XmlParser` (mismo contrato, otro bean) |
 | `PayloadConverter` | `JsonConverter` | otro formato de salida sin tocar el pipeline |
 | `MessagePublisher` | `BroadcastService` (WebSocket) | `MqttPublisher`, `KafkaPublisher` |
-| `DeliveryTracker` | `LoggingDeliveryTracker` | tracker persistente con reintentos y ACK |
+| `DeliveryTracker` | `SpoolingDeliveryTracker` sobre `LoggingDeliveryTracker` | tracker sobre base de datos si el spool en disco se queda corto |
+| `PendingMessageStore` | `FilePendingMessageStore` | mismo puerto sobre Redis/BD para varios nodos del servicio |
 | `FileArchiver` | `FileMoverService` | archivado a NFS/S3, política de retención |
 | `UploadWriter` | `UploadFileWriter` | publicación del conteo por otra vía (recurso de red, API de BoposSuite) |
 | `ClientAuthenticator` | permisiva (simulada) | JWT / API key / mTLS |
@@ -59,15 +63,20 @@ parser/       FileParser (puerto), CsvParser, ParserRegistry,
               PayloadConverter (puerto), JsonConverter
 messaging/    MessagePublisher (puerto), MessageDispatcher, DeliveryTracker (puerto),
               LoggingDeliveryTracker
+pending/      PendingMessageStore (puerto), FilePendingMessageStore, PendingMessage,
+              ClientDelivery, SpoolingDeliveryTracker, PendingDeliveryService, PendingSweepTask
+upload/       CountUploadClient (SOAP), CountUploadService, PendingUploadStore, PendingUpload,
+              CountUploadOutcome, UploadOutcomeListener (puerto), CountUploadRetryTask
 websocket/    WebSocketConfiguration, ApkWebSocketHandler, ClientSessionManager, BroadcastService,
-              ClientAuthenticator (puerto), ConnectionMaintenanceTask, CountResultReceiver
+              ClientAuthenticator (puerto), ConnectionMaintenanceTask, CountResultReceiver,
+              CountUploadNotifier, CountUploadReplies
 processor/    CsvProcessingService (orquestador), IntakeWorkerService (pool), ProcessingResult
 filemanager/  FileArchiver (puerto), FileMoverService, UploadWriter (puerto), UploadFileWriter
 models/       ParsedFile, IntakeTask, ClientConnection
 dto/          DataMessage, OutboundMessage, BroadcastReport, DeliveryOutcome, ClientInfo,
               ServiceStatus, CountResult
 exceptions/   FileProcessingException y especializaciones
-util/         FileNames, TraceIds, LogFields
+util/         FileNames, SpoolFiles, TraceIds, LogFields
 health/       IntakeHealthIndicator, WebSocketHealthIndicator, CiclicosStatusEndpoint
 metrics/      ProcessingMetrics
 ```
@@ -103,14 +112,25 @@ APK ─► ApkWebSocketHandler ─► CountResultReceiver ─► UploadFileWrite
                                ├─ valida tamaño       ├─ agrega marca de tiempo
                                └─ responde ACK/NACK   ├─ escribe en temporal
                                      ▲                └─ traslado atómico al nombre final
-                                     └──────────────────────────┘
+                                     │
+                                     └── CountUploadService ─► CountUploadClient ─► BoposSuite
+                                               │                  (SOAP)
+                                               ├─ pool propio, no el hilo del WebSocket
+                                               ├─ PendingUploadStore: spool de reintento
+                                               └─ apartado a csv.processed-path si cerró
 ```
 
-El camino de subida es deliberadamente más corto que el de bajada: no hay cola ni pool de workers.
-El mensaje llega ya completo en memoria y la única operación costosa es una escritura local, así
-que se atiende en el hilo del propio WebSocket. Una cola añadiría latencia a la confirmación y un
-estado que recuperar tras un reinicio, sin resolver ningún problema real: si la escritura falla, la
-APK lo sabe de inmediato y conserva el conteo para reintentar.
+La escritura del CSV se atiende en el hilo del propio WebSocket: el mensaje llega completo en
+memoria y la única operación costosa es una escritura local. La subida a BoposSuite no: son dos
+llamadas SOAP encadenadas, cada una con su `catalog.timeout-ms`, y hacerlas ahí dejaría muda la
+sesión de esa APK todo ese tiempo. Va en un pool propio y el ACK espera el desenlace como mucho
+`count-upload.reply-timeout-ms`; lo que tarde más se responde como encolado y el resultado llega
+después en un `COUNT_UPLOAD_RESULT`.
+
+El orden importa: **primero el disco, después la red**. Si BoposSuite está caído el conteo ya está
+a salvo, y lo que se decide luego es sólo quién lo sube. Un fallo temporal entra en
+`count-upload.spool-path` y se reintenta; un rechazo explícito del servidor no, porque repetirlo
+daría el mismo rechazo.
 
 Tres decisiones sostienen la fiabilidad de este tramo:
 
@@ -225,17 +245,55 @@ desmedido agotaría el heap. `csv.max-file-bytes` se comprueba antes de leer y
 `csv.format.max-rows` corta durante el parseo, sin llegar a construir el resto de las filas. Un
 archivo que supere cualquiera de los dos límites va a cuarentena.
 
-### 5.8 Contrato de mensaje preparado para ACK e idempotencia
+### 5.8 Idempotencia del mensaje
 
 El `messageId` se deriva del nombre y de una huella SHA-256 del contenido del archivo, calculada
 sobre los bytes que se van leyendo durante el parseo. Reprocesar el mismo archivo produce el mismo
 identificador, así que la APK puede reconocerlo como duplicado en lugar de contar dos veces el
-mismo inventario.
+mismo inventario. Es también lo que hace seguro el reenvío de pendientes (5.8.1).
 
-`DataMessage` viaja desde el día uno con `messageId`, `schemaVersion` y `ackRequired`. Activar el
-ACK (`websocket.ack.enabled=true`) no rompe compatibilidad: el handler ya interpreta
-`{"type":"ACK","messageId":"..."}` y lo entrega a `DeliveryTracker`. `BroadcastReport` registra
-quién recibió y quién no, que es exactamente la entrada que necesitará el mecanismo de reintentos.
+### 5.8.1 Retención de lo difundido
+
+El broadcast escribe en los sockets abiertos en ese instante. Una APK apagada, sin cobertura o
+reiniciando no recibe el conteo, y como el archivo de entrada se archiva **antes** de distribuir
+(5.4), tampoco vuelve a distribuirse: el conteo se perdía.
+
+`PendingMessageStore` retiene cada mensaje difundido junto con su estado por cliente.
+`FilePendingMessageStore` lo escribe en `websocket.pending.path` con dos archivos por mensaje: el
+cuerpo (`.msg`), que se escribe una vez porque el reenvío debe entregar los mismos bytes, y los
+metadatos (`.json`), que son lo único que se reescribe en cada cambio de estado. Separarlos es lo
+que permite retener conteos de hasta `csv.max-file-bytes` sin cargarlos en memoria ni reescribirlos
+en cada ACK.
+
+La retención es por ventana (`retention-ms`, `max-messages`) y no por destinatario porque no existe
+un censo de APK: con `websocket.auth.enabled=false` el servicio no sabe que un dispositivo existe
+hasta que se conecta. La consecuencia buscada es que un equipo nuevo reciba lo retenido; la no
+buscada, que uno reinstalado reciba lo que ya contó, y para eso está el `messageId` determinista.
+
+### 5.8.2 ACK y reintentos
+
+Un único criterio decide las dos cosas, porque son la misma pregunta en momentos distintos
+(`PendingMessage.needsSend`):
+
+| Estado del cliente | `ack.enabled=false` | `ack.enabled=true` |
+|---|---|---|
+| Nunca se le envió | pendiente | pendiente |
+| Envío fallido | pendiente | pendiente |
+| Escrito en el socket | resuelto | pendiente hasta el ACK, se repite cada `ack.timeout-ms` |
+| ACK recibido | — | resuelto |
+| `pending.max-attempts` agotados | se deja de reintentar, queda un `ERROR` en el log | ídem |
+
+El tope de intentos cubre las dos formas de no llegar. Sin él, un mensaje que ninguna versión de la
+APK puede aceptar (por ejemplo, uno que supere el límite de tamaño del cliente) se reintentaría en
+cada reconexión hasta que venciera la retención.
+
+`PendingSweepTask` es el camino fiable: cada `sweep-interval-ms` agota lo que no se va a reintentar,
+purga lo vencido y entrega a cada APK conectada lo que le falta. El enganche en
+`afterConnectionEstablished` sólo adelanta esa entrega para que el operador no espere un ciclo
+completo; corre en otro hilo para no alargar el handshake y, si se descarta, el barrido lo recoge.
+
+Habilitar el ACK exige que la APK desplegada responda `{"type":"ACK","messageId":"..."}`. Una que no
+lo implemente dejaría todos sus envíos en reintento hasta agotar `pending.max-attempts`.
 
 ### 5.9 Resiliencia: el servicio nunca termina por un archivo
 
@@ -269,10 +327,9 @@ y no aporta valor reimplementarlo.
 | Capacidad futura | Punto de extensión existente |
 |---|---|
 | Autenticación de APK | `ClientAuthenticator` + `websocket.auth.*` (falla cerrado si se activa sin implementación) |
-| ACK de la APK | `DataMessage.ackRequired`, `DeliveryTracker.acknowledge`, `websocket.ack.*` |
-| Reintentos de envío | `BroadcastReport` por cliente + `DeliveryTracker` |
+| Otros destinos del conteo | `UploadWriter` para el archivo y `UploadOutcomeListener` para avisar del desenlace por otra vía que no sea el WebSocket |
 | Otros formatos (TXT, XML) | `FileParser` + `ParserRegistry` |
 | MQTT / Kafka | `MessagePublisher` + `MessageDispatcher` |
 | Varias carpetas monitoreadas | `CsvProperties` con lista de orígenes y una instancia de watcher por ruta |
-| Varios nodos del servicio | sin estado en memoria compartida; falta coordinar la toma de archivos (lock distribuido o partición por directorio) |
+| Varios nodos del servicio | falta coordinar la toma de archivos (lock distribuido o partición por directorio) y compartir el spool de pendientes, que hoy es local al nodo |
 | Política de limpieza del histórico | `FileArchiver` |

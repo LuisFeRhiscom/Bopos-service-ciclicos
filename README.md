@@ -2,7 +2,8 @@
 
 Servicio demonio autónomo que hace de puente entre el PC del operador y las APK de conteo, en el
 flujo de cíclicos **offline**. Es el óvalo "JAR" del esquema funcional: cruza la frontera PC ↔
-dispositivo en los dos sentidos, sin hablar nunca directamente con BoposSuite.
+dispositivo en los dos sentidos. Del lado del PC habla con BoposSuite por SOAP: pide el catálogo
+de artículos y devuelve el conteo que termina la APK.
 
 - Java 17 o superior, Spring Boot 3.5, Maven.
 - No depende de ningún otro microservicio del sistema (no hereda del `pom.xml` padre, sin Eureka,
@@ -27,8 +28,14 @@ las APK no reciban el mismo inventario dos veces.
 
 ```
 La APK cierra el conteo → envía el CSV por WebSocket → el servicio lo valida y lo escribe en
-csv.upload-path → confirma a la APK → el operador lo sube a BoposSuite desde el navegador
+csv.upload-path → lo sube a BoposSuite y cierra el documento → confirma a la APK
 ```
+
+El CSV se escribe **antes** de intentar la subida: si BoposSuite está caído el conteo no se pierde,
+se reintenta en segundo plano, y si se agotan los intentos el archivo espera en `csv.upload-path`
+para subirlo a mano. Sólo cuando el documento queda cerrado el CSV se aparta a
+`csv.processed-path`, para que en la carpeta de subida sólo quede lo que alguien tiene que
+gestionar.
 
 El archivo se escribe primero como temporal y solo aparece en el directorio cuando está completo,
 para que el operador nunca pueda subir un conteo a medio escribir. El nombre lleva marca de tiempo,
@@ -290,7 +297,24 @@ relativas (`./input`) se resuelven contra el directorio de trabajo del proceso.
 | `websocket.heartbeat.interval-ms` | | `20000` | Periodo del ping |
 | `websocket.heartbeat.idle-timeout-ms` | | `90000` | Expulsión por inactividad |
 | `websocket.auth.enabled` | `WEBSOCKET_AUTH_ENABLED` | `false` | Autenticación de APK (simulada) |
-| `websocket.ack.enabled` | `WEBSOCKET_ACK_ENABLED` | `false` | Solicita ACK a la APK |
+| `websocket.ack.enabled` | `WEBSOCKET_ACK_ENABLED` | `false` | Exige ACK a la APK. Sólo con una APK que lo responda |
+| `websocket.ack.timeout-ms` | | `30000` | Espera antes de reenviar un mensaje sin confirmar |
+| `websocket.pending.enabled` | | `true` | Retiene lo difundido para entregarlo a las APK que estaban desconectadas |
+| `websocket.pending.path` | | `pending` | Carpeta del spool, relativa al directorio de trabajo |
+| `websocket.pending.retention-ms` | | `86400000` | Edad máxima de un conteo retenido (24 h) |
+| `websocket.pending.max-messages` | | `200` | Tope de conteos retenidos |
+| `websocket.pending.sweep-interval-ms` | | `15000` | Periodo del barrido de reintento y purga |
+| `websocket.pending.max-per-pass` | | `20` | Tope de mensajes por APK y pasada |
+| `websocket.pending.max-attempts` | | `3` | Envíos por cliente antes de rendirse con un mensaje |
+| `websocket.pending.max-bytes` | | `1073741824` | Tope de disco del spool (1 GiB). Complementa al tope por cantidad |
+| `count-upload.enabled` | | `true` | Sube a BoposSuite el conteo que devuelve la APK |
+| `count-upload.spool-path` | | `upload-spool` | Carpeta de las subidas pendientes de reintento |
+| `count-upload.reply-timeout-ms` | | `10000` | Espera del ACK por el desenlace antes de responder "en cola" |
+| `count-upload.retry-interval-ms` | | `60000` | Periodo del barrido que reintenta las subidas |
+| `count-upload.max-attempts` | | `5` | Intentos por conteo antes de dejarlo para gestión manual |
+| `count-upload.retention-ms` | | `86400000` | Edad máxima de una subida pendiente (24 h) |
+| `count-upload.workers` | | `2` | Subidas simultáneas |
+| `count-upload.queue-capacity` | | `64` | Tope de subidas encoladas a la vez |
 | `server.port` | `SERVER_PORT` | `8085` | Puerto HTTP/WebSocket |
 
 Si el CSV que genere el sistema origen usa coma, basta con `--csv.format.delimiter=","`.
@@ -364,7 +388,8 @@ salida.
 
 Abre `docs/websocket-client.html` en el navegador, pulsa **Conectar** y copia un CSV al directorio
 vigilado. El JSON aparece en el panel. La casilla "responder ACK" permite probar el mecanismo de
-confirmación cuando se habilite `websocket.ack.enabled`.
+confirmación cuando se habilite `websocket.ack.enabled`, y la casilla "subir a BoposSuite" añade
+`inventoryXml` al conteo de vuelta para ejercitar el camino completo.
 
 ### 6.2 Desde la terminal con websocat
 
@@ -437,14 +462,36 @@ curl http://localhost:8085/actuator/ciclicos | jq '.clients'
 ```
 
 Los valores viajan como texto: el servicio no infiere tipos del CSV, la APK interpreta según el
-tipo de archivo. `messageId` permite idempotencia en el cliente y habilitará el ACK sin cambiar el
-contrato.
+tipo de archivo. El `messageId` se deriva del contenido del archivo: reprocesarlo produce el mismo
+identificador, así que la APK reconoce el duplicado en lugar de contar dos veces.
+
+### 7.1 Lo que se difunde sin APK conectadas no se pierde
+
+El broadcast escribe en los sockets abiertos en ese instante. El servicio retiene además cada
+mensaje en `websocket.pending.path` y lo entrega a cada APK que se conecte y no lo tenga, dentro de
+la ventana de `websocket.pending.retention-ms`. Un conteo depositado de noche, con todas las PDA en
+la base, llega a la primera que encienda por la mañana.
+
+Con `websocket.ack.enabled=true` el criterio se endurece: escribir en el socket deja de contar como
+entregado y el servicio reenvía cada `websocket.ack.timeout-ms` hasta que llegue
+
+```json
+{"type": "ACK", "messageId": "d7e51a36-…"}
+```
+
+o hasta agotar `websocket.pending.max-attempts`, momento en el que queda un `ERROR` en el log. **Sólo
+habilitarlo con una versión de la APK que responda el ACK**: una que no lo haga dejaría todos sus
+envíos en reintento.
+
+Cuántos mensajes hay retenidos se consulta en `/actuator/ciclicos` (`pendingMessages`) y en la
+métrica `ciclicos.pending.delivered`.
 
 ## 8. Camino de retorno: el conteo que devuelve la APK
 
 Cuando la APK termina el conteo (paso 7 del esquema), envía el CSV ya armado por el mismo
-WebSocket. El servicio lo escribe en `csv.upload-path` y el operador lo sube a BoposSuite desde el
-navegador (paso 8).
+WebSocket. El servicio lo escribe en `csv.upload-path` y, si el mensaje trae el documento XML, lo
+sube él mismo a BoposSuite (paso 8). Sin XML, o con `count-upload.enabled=false`, el archivo se
+queda en la carpeta y lo sube el operador.
 
 ### 8.1 Mensaje que envía la APK
 
@@ -453,7 +500,10 @@ navegador (paso 8).
   "type": "COUNT_RESULT_CSV",
   "messageId": "d7e51a36-562d-4dbe-9652-5d293a08faca",
   "fileName": "conteo-10090.csv",
-  "content": "codigo;cantidad_contada\n1001;118\n1002;80\n"
+  "content": "codigo;cantidad_contada\n1001;118\n1002;80\n",
+  "inventoryXml": "<Inventory>…</Inventory>",
+  "businessUnitReferenceId": "115",
+  "physicalCountDocumentId": "10072"
 }
 ```
 
@@ -463,10 +513,14 @@ navegador (paso 8).
 | `content` | sí | CSV completo, tal cual debe quedar en el archivo |
 | `fileName` | no | Nombre propuesto. Si falta se usa `conteo.csv` |
 | `messageId` | no | Se devuelve en la confirmación para correlacionar |
+| `inventoryXml` | no | Documento ARTS para BoposSuite. Sin él el conteo sólo se escribe en la carpeta |
+| `businessUnitReferenceId` | no | Tienda, necesaria para cerrar el documento |
+| `physicalCountDocumentId` | no | Documento, necesario para cerrarlo |
 
 **La cabecera y el orden de las columnas los decide la APK.** El servicio no impone esquema ni
-valida el contenido: escribe lo que recibe. La contrapartida es que si BoposSuite cambia el formato
-de importación, hay que actualizar la APK, no el servicio.
+valida el contenido: escribe lo que recibe. Lo mismo con `inventoryXml`: se reenvía sin
+interpretarlo, porque armarlo aquí obligaría a reimplementar en Java el mapeo que ya vive en el
+dispositivo, y dos copias de eso se desincronizan.
 
 ### 8.2 Respuesta del servicio
 
@@ -474,7 +528,8 @@ Siempre responde, acepte o rechace. Sin esa confirmación la APK no puede distin
 "perdido".
 
 ```json
-{"type": "COUNT_RESULT_ACK", "status": "OK", "messageId": "d7e51a36-…", "file": "conteo-10090_20260805-124930-812.csv"}
+{"type": "COUNT_RESULT_ACK", "status": "OK", "messageId": "d7e51a36-…", "file": "conteo-10090_20260805-124930-812.csv",
+ "destino": "BOPOSSUITE", "cerrado": true, "actualizados": 42, "insertados": 0, "descartados": 0, "detalle": "ok"}
 ```
 
 ```json
@@ -482,6 +537,45 @@ Siempre responde, acepte o rechace. Sin esa confirmación la APK no puede distin
 ```
 
 Con `status: "ERROR"` el archivo **no** se escribió y la APK debe conservar el conteo y reintentar.
+
+Con `status: "OK"` el CSV ya está en disco y los campos del desenlace dicen qué pasó con la subida:
+
+| Campo | Descripción |
+|---|---|
+| `destino` | `BOPOSSUITE` subido, `EN_COLA` esperando reintento, `ARCHIVO` en la carpeta para gestión manual |
+| `cerrado` | `true` si `finalizeCycleCountDocument` completó |
+| `desviados` | Artículos fuera del umbral de desviación. Si viene, hay que recontar y el documento sigue abierto |
+| `actualizados`, `insertados`, `descartados` | Líneas que BoposSuite actualizó, creó e ignoró |
+| `fallidos` | Artículos que BoposSuite no pudo procesar |
+| `reintentando` | `true` si el conteo sigue en cola de reintento |
+| `detalle` | Mensaje del servicio, para el log y para el operario |
+| `path` | Ruta del CSV, sólo cuando no llegó a subirse |
+
+**Nunca se manda `forceFinalize`.** Saltarse el umbral de desviación es una decisión de persona y
+este es un proceso desatendido: con artículos desviados el documento queda abierto.
+
+### 8.2.1 Aviso tardío: `COUNT_UPLOAD_RESULT`
+
+La subida no corre en el hilo del WebSocket: son dos llamadas SOAP encadenadas y dejarían muda la
+sesión de esa APK mientras duren. El ACK espera el desenlace como mucho
+`count-upload.reply-timeout-ms`; si tarda más responde `destino: "EN_COLA"` y el resultado llega
+después en un mensaje aparte, con los mismos campos:
+
+```json
+{"type": "COUNT_UPLOAD_RESULT", "status": "OK", "messageId": "d7e51a36-…", "destino": "BOPOSSUITE", "cerrado": true}
+```
+
+Una APK que no conozca este tipo puede ignorarlo: el ACK ya le dijo que el conteo estaba a salvo.
+
+### 8.2.2 Reintentos
+
+Un rechazo de BoposSuite (documento cerrado, datos inválidos) no se reintenta: repetirlo daría el
+mismo rechazo. Un fallo temporal (servidor caído, sin red, respuesta ilegible) sí: el conteo queda
+en `count-upload.spool-path`, sobrevive a un reinicio del servicio y el barrido lo reintenta cada
+`count-upload.retry-interval-ms` hasta `count-upload.max-attempts` o hasta que venza
+`count-upload.retention-ms`. Agotado, queda un `ERROR` en el log y el CSV espera en
+`csv.upload-path`. Cuántas subidas hay pendientes se consulta en `/actuator/ciclicos`
+(`pendingUploads`).
 
 ### 8.3 Nombre del archivo generado
 
@@ -508,7 +602,8 @@ segunda recibe un sufijo numérico.
 ### 8.5 Probarlo a mano
 
 Con el cliente HTML incluido (`docs/websocket-client.html`) hay un panel para enviar un conteo de
-prueba. Desde Python:
+prueba, con o sin `inventoryXml`; el desenlace de la subida se desglosa en el log, igual que el
+`COUNT_UPLOAD_RESULT` que llega después. Desde Python:
 
 ```python
 import json, websocket
@@ -522,7 +617,8 @@ ws.send(json.dumps({
 print(ws.recv())   # {"type":"COUNT_RESULT_ACK","status":"OK",...}
 ```
 
-El archivo aparece en `csv.upload-path`. Contadores: `ciclicos.uploads.received` y
+El archivo aparece en `csv.upload-path`. Contadores: `ciclicos.uploads.received`,
+`ciclicos.uploads.sent`, `ciclicos.uploads.retries`, `ciclicos.uploads.abandoned` y
 `ciclicos.uploads.failed`.
 
 ## 9. Pruebas
@@ -531,7 +627,7 @@ El archivo aparece en `csv.upload-path`. Contadores: `ciclicos.uploads.received`
 mvn test
 ```
 
-Cobertura de los componentes críticos (89 pruebas):
+Cobertura de los componentes críticos (191 pruebas):
 
 | Suite | Qué valida |
 |---|---|
@@ -546,8 +642,18 @@ Cobertura de los componentes críticos (89 pruebas):
 | `CsvProcessingServiceTest` | Flujo completo, orden envío→archivado, cuarentena, formato no soportado, lotes |
 | `UploadFileWriterTest` | Camino de retorno: marca de tiempo, codificación, escape de directorio, no sobrescritura, sin temporales, escritura concurrente |
 | `CountResultReceiverTest` | Contrato del conteo devuelto: confirmación, contenido vacío, tope en bytes, fallo de escritura |
+| `CountResultUploadTest` | Qué le cuenta el ACK a la APK: subido y cerrado, reconteo pendiente, rechazo definitivo, fallo temporal en cola, conteo sin XML |
+| `CountUploadClientTest` | Diálogo con BoposSuite: cierre sólo sin desviación, desviados como texto y como estructura, prefijos de espacio de nombres, respuesta ilegible que no se confunde con éxito, rechazo que no se reintenta |
+| `CountUploadServiceTest` | Subida fuera del hilo del WebSocket, spool de reintento, abandono por intentos y por edad, aviso tardío del desenlace, no subir dos veces el mismo conteo |
+| `PendingUploadStoreTest` | Subidas pendientes: supervivencia a un reinicio, cuenta de intentos, descarte de lo incompleto o ilegible |
+| `SpoolFilesTest` | Escritura atómica sin temporales sueltos, apartado sin pisar lo que ya estaba, identificadores que no escapan del spool |
 | `FileIntakeQueueTest` | Conteo de intentos, reinicio por cambio de contenido, bloqueo tras agotarlos |
-| `EndToEndIntegrationTest` | Servicio real, los dos sentidos: la APK recibe el JSON del CSV depositado y su conteo devuelto aparece en el directorio de subida |
+| `PendingMessageTest` | Criterio de pendiente: cliente desconocido, entrega sin ACK, reintento del fallido, espera y agotamiento del ACK, vencimiento por edad |
+| `FilePendingMessageStoreTest` | Spool en disco: difusión sin clientes, persistencia del ACK, supervivencia a un reinicio, purga por edad y por tope, reproceso sin duplicar |
+| `PendingDeliveryServiceTest` | Reenvío a la APK que conecta después, no reenvío de lo ya entregado, parada ante fallo de escritura, orden cronológico, sin entrega duplicada cuando el handshake y el barrido coinciden |
+| `PendingDisabledContextTest` | Con `websocket.pending.enabled=false` el servicio arranca sin spool y vuelve al tracker de sólo log |
+| `UploadDisabledContextTest` | Con `count-upload.enabled=false` el servicio arranca sin el camino de subida y el conteo se queda en la carpeta |
+| `EndToEndIntegrationTest` | Servicio real, los tres caminos: la APK recibe el JSON del CSV depositado, su conteo devuelto aparece en el directorio de subida, y un CSV difundido sin nadie conectado llega a la APK que conecta después |
 
 ## 10. Logs
 
