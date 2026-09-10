@@ -1,9 +1,11 @@
 target/
-logs/
-input/
-upload/
-processed/
-failed/
+/logs/
+/input/
+/upload/
+/processed/
+/failed/
 *.log
 .idea/
 *.iml
+/pending/
+/upload-spool/
