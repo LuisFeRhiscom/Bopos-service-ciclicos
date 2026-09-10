@@ -62,6 +62,15 @@ public class BroadcastService implements MessagePublisher {
                 Duration.ofNanos(System.nanoTime() - start));
     }
 
+    /**
+     * Envia a un unico destinatario. Lo usa el reenvio de pendientes, que se dirige al
+     * cliente que le falta el mensaje y no a todos: difundirlo otra vez entregaria un
+     * duplicado a quienes ya lo tienen.
+     */
+    public DeliveryOutcome publishTo(ClientConnection connection, OutboundMessage message) {
+        return sendTo(connection, message);
+    }
+
     private DeliveryOutcome sendTo(ClientConnection connection, OutboundMessage message) {
         try {
             connection.sendText(message.payload(), properties.getSendTimeoutMs());

@@ -26,8 +26,12 @@ public class ProcessingMetrics {
     private final Counter delivered;
     private final Counter deliveryErrors;
     private final Counter acks;
+    private final Counter pendingDelivered;
     private final Counter uploadsReceived;
     private final Counter uploadsFailed;
+    private final Counter uploadsSent;
+    private final Counter uploadRetries;
+    private final Counter uploadsAbandoned;
     private final Timer processingTimer;
 
     public ProcessingMetrics(MeterRegistry registry) {
@@ -42,8 +46,12 @@ public class ProcessingMetrics {
         this.delivered = Counter.builder("ciclicos.broadcast.delivered").register(registry);
         this.deliveryErrors = Counter.builder("ciclicos.broadcast.failed").register(registry);
         this.acks = Counter.builder("ciclicos.broadcast.acked").register(registry);
+        this.pendingDelivered = Counter.builder("ciclicos.pending.delivered").register(registry);
         this.uploadsReceived = Counter.builder("ciclicos.uploads.received").register(registry);
         this.uploadsFailed = Counter.builder("ciclicos.uploads.failed").register(registry);
+        this.uploadsSent = Counter.builder("ciclicos.uploads.sent").register(registry);
+        this.uploadRetries = Counter.builder("ciclicos.uploads.retries").register(registry);
+        this.uploadsAbandoned = Counter.builder("ciclicos.uploads.abandoned").register(registry);
         this.processingTimer = Timer.builder("ciclicos.processing.duration").register(registry);
     }
 
@@ -77,6 +85,26 @@ public class ProcessingMetrics {
 
     public void recordAck() {
         acks.increment();
+    }
+
+    /** Un mensaje retenido llego a una APK que no lo tenia. */
+    public void recordPendingDelivered() {
+        pendingDelivered.increment();
+    }
+
+    /** Un conteo devuelto por una APK llego a BoposSuite. */
+    public void recordUploadSent() {
+        uploadsSent.increment();
+    }
+
+    /** El barrido volvio a intentar una subida que no habia salido. */
+    public void recordUploadRetry() {
+        uploadRetries.increment();
+    }
+
+    /** Se dejo de intentar subir un conteo: queda en la carpeta para gestion manual. */
+    public void recordUploadAbandoned() {
+        uploadsAbandoned.increment();
     }
 
     /** Una APK devolvio un conteo y quedo escrito en el directorio de salida. */

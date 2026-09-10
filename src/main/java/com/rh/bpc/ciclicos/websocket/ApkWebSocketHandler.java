@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rh.bpc.ciclicos.config.WebSocketProperties;
 import com.rh.bpc.ciclicos.messaging.DeliveryTracker;
 import com.rh.bpc.ciclicos.models.ClientConnection;
+import com.rh.bpc.ciclicos.pending.PendingDeliveryService;
 import com.rh.bpc.ciclicos.util.LogFields;
 import java.util.HashMap;
 import java.util.List;
@@ -24,8 +25,9 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
  * Handler del ciclo de vida de cada conexion de APK: handshake aceptado, mensajes
  * entrantes, pong, error y cierre.
  *
- * <p>Delega el registro en {@link ClientSessionManager} y las confirmaciones en
- * {@link DeliveryTracker}; no contiene logica de negocio.</p>
+ * <p>Delega el registro en {@link ClientSessionManager}, las confirmaciones en
+ * {@link DeliveryTracker} y el reenvio de lo retenido en {@link PendingDeliveryService};
+ * no contiene logica de negocio.</p>
  */
 @Component
 public class ApkWebSocketHandler extends TextWebSocketHandler {
@@ -37,18 +39,21 @@ public class ApkWebSocketHandler extends TextWebSocketHandler {
     private final DeliveryTracker deliveryTracker;
     private final CountResultReceiver countResultReceiver;
     private final CatalogRequestReceiver catalogRequestReceiver;
+    private final Optional<PendingDeliveryService> pendingDelivery;
     private final WebSocketProperties properties;
     private final ObjectMapper objectMapper;
 
     public ApkWebSocketHandler(ClientSessionManager sessionManager, ClientAuthenticator authenticator,
                                DeliveryTracker deliveryTracker, CountResultReceiver countResultReceiver,
                                CatalogRequestReceiver catalogRequestReceiver,
+                               Optional<PendingDeliveryService> pendingDelivery,
                                WebSocketProperties properties, ObjectMapper objectMapper) {
         this.sessionManager = sessionManager;
         this.authenticator = authenticator;
         this.deliveryTracker = deliveryTracker;
         this.countResultReceiver = countResultReceiver;
         this.catalogRequestReceiver = catalogRequestReceiver;
+        this.pendingDelivery = pendingDelivery;
         this.properties = properties;
         this.objectMapper = objectMapper;
     }
@@ -69,7 +74,10 @@ public class ApkWebSocketHandler extends TextWebSocketHandler {
             session.close(CloseStatus.POLICY_VIOLATION.withReason(result.reason()));
             return;
         }
-        sessionManager.register(session, result.clientId(), attributes);
+        ClientConnection connection = sessionManager.register(session, result.clientId(), attributes);
+        // Lo que se difundio mientras esta APK estaba fuera se le entrega ahora. Va en otro
+        // hilo para no alargar el handshake.
+        pendingDelivery.ifPresent(servicio -> servicio.deliverToAsync(connection));
     }
 
     @Override
