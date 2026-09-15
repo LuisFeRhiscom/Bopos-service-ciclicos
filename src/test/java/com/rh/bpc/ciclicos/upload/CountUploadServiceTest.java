@@ -206,7 +206,7 @@ class CountUploadServiceTest {
     @Test
     void laSubidaNoBloqueaAlQueLaPide() throws Exception {
         // El hilo del WebSocket no puede quedarse esperando a un BoposSuite lento.
-        CountUploadClient lento = new CountUploadClient(new com.rh.bpc.ciclicos.config.CatalogProperties()) {
+        CountUploadClient lento = new CountUploadClient(new com.rh.bpc.ciclicos.config.CatalogProperties(), new com.rh.bpc.ciclicos.config.UploadProperties()) {
             @Override
             public boolean isConfigured() {
                 return true;
@@ -243,7 +243,7 @@ class CountUploadServiceTest {
         java.util.concurrent.CountDownLatch soltar = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicInteger subidas = new java.util.concurrent.atomic.AtomicInteger();
 
-        CountUploadClient bloqueante = new CountUploadClient(new com.rh.bpc.ciclicos.config.CatalogProperties()) {
+        CountUploadClient bloqueante = new CountUploadClient(new com.rh.bpc.ciclicos.config.CatalogProperties(), new com.rh.bpc.ciclicos.config.UploadProperties()) {
             @Override
             public boolean isConfigured() {
                 return true;
@@ -309,7 +309,7 @@ class CountUploadServiceTest {
 
     @Test
     void unClienteQueLanzaNoPierdeElConteo() throws Exception {
-        CountUploadClient explosivo = new CountUploadClient(new com.rh.bpc.ciclicos.config.CatalogProperties()) {
+        CountUploadClient explosivo = new CountUploadClient(new com.rh.bpc.ciclicos.config.CatalogProperties(), new com.rh.bpc.ciclicos.config.UploadProperties()) {
             @Override
             public boolean isConfigured() {
                 return true;
@@ -354,5 +354,146 @@ class CountUploadServiceTest {
         // Con reconteo el documento sigue abierto: el CSV no se aparta.
         assertThat(Files.exists(csv)).isTrue();
         assertThat(store.size()).isZero();
+    }
+
+    /** Cliente que numera los documentos que crea y anota con que documento subio cada conteo. */
+    private static class ClienteCreador extends CountUploadClient {
+        final java.util.concurrent.atomic.AtomicInteger creados = new java.util.concurrent.atomic.AtomicInteger();
+        final List<String> documentosSubidos = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final List<String> xmlSubidos = new java.util.concurrent.CopyOnWriteArrayList<>();
+        volatile Creacion fallo;
+
+        ClienteCreador() {
+            super(new com.rh.bpc.ciclicos.config.CatalogProperties(), new UploadProperties());
+        }
+
+        @Override
+        public boolean isConfigured() {
+            return true;
+        }
+
+        @Override
+        public Creacion crearDocumento(String unidad, String referencia, String descripcion, String desviacion) {
+            if (fallo != null) {
+                return fallo;
+            }
+            return Creacion.creado(String.valueOf(10190 + creados.getAndIncrement()));
+        }
+
+        @Override
+        public CountUploadOutcome upload(String xml, String unidad, String documento) {
+            xmlSubidos.add(xml);
+            documentosSubidos.add(documento);
+            return new CountUploadOutcome(CountUploadOutcome.Destino.BOPOSSUITE, false, List.of("97246"),
+                    1, 0, 0, List.of(), "recontar");
+        }
+    }
+
+    private CountUploadService servicio(CountUploadClient cliente) {
+        UploadOutcomeListener listener = (clientId, messageId, outcome, archivo) -> avisos.add(outcome);
+        return new CountUploadService(cliente, store, properties, csvProperties, metrics, List.of(listener),
+                reloj());
+    }
+
+    private CountResult conteoLibre(String messageId) {
+        return new CountResult("APK-01", "conteo.csv", "codigo;cantidad\n", messageId,
+                "<Inventory><ext:DocumentIdentifier></ext:DocumentIdentifier></Inventory>", "115", "",
+                "Pasillo 3", "", "10");
+    }
+
+    @Test
+    void unConteoSinDocumentoCreaElDocumentoAntesDeSubirlo() throws Exception {
+        ClienteCreador cliente = new ClienteCreador();
+
+        CountUploadOutcome desenlace = servicio(cliente).submit(conteoLibre("libre-115-1"), csv)
+                .get(5, TimeUnit.SECONDS);
+
+        assertThat(desenlace.subido()).isTrue();
+        assertThat(desenlace.documentoId()).isEqualTo("10190");
+        assertThat(cliente.documentosSubidos).containsExactly("10190");
+        assertThat(cliente.xmlSubidos.get(0)).contains("<ext:DocumentIdentifier>10190</ext:DocumentIdentifier>");
+    }
+
+    @Test
+    void reenviarElMismoConteoNoCreaOtroDocumento() throws Exception {
+        ClienteCreador cliente = new ClienteCreador();
+        CountUploadService servicio = servicio(cliente);
+
+        servicio.submit(conteoLibre("libre-115-1"), csv).get(5, TimeUnit.SECONDS);
+        CountUploadOutcome segundo = servicio.submit(conteoLibre("libre-115-1"), csv).get(5, TimeUnit.SECONDS);
+
+        assertThat(cliente.creados).hasValue(1);
+        assertThat(cliente.documentosSubidos).containsExactly("10190", "10190");
+        assertThat(segundo.documentoId()).isEqualTo("10190");
+    }
+
+    @Test
+    void conteosDistintosCreanDocumentosDistintos() throws Exception {
+        ClienteCreador cliente = new ClienteCreador();
+        CountUploadService servicio = servicio(cliente);
+
+        servicio.submit(conteoLibre("libre-115-1"), csv).get(5, TimeUnit.SECONDS);
+        servicio.submit(conteoLibre("libre-115-2"), csv).get(5, TimeUnit.SECONDS);
+
+        assertThat(cliente.documentosSubidos).containsExactly("10190", "10191");
+    }
+
+    @Test
+    void elDocumentoCreadoSobreviveAUnReinicioSinParecerUnaSubidaPendiente() throws Exception {
+        servicio(new ClienteCreador()).submit(conteoLibre("libre-115-1"), csv).get(5, TimeUnit.SECONDS);
+
+        PendingUploadStore reiniciado = UploadFixtures.store(properties, UploadFixtures.objectMapper());
+
+        assertThat(reiniciado.documentoCreado("libre-115-1")).contains("10190");
+        assertThat(reiniciado.size()).isZero();
+    }
+
+    @Test
+    void siNoSePuedeCrearElDocumentoElBarridoLoCreaDespues() throws Exception {
+        ClienteCreador cliente = new ClienteCreador();
+        cliente.fallo = CountUploadClient.Creacion.fallida(CountUploadOutcome.reintentable("sin red"));
+        CountUploadService servicio = servicio(cliente);
+
+        CountUploadOutcome primero = servicio.submit(conteoLibre("libre-115-1"), csv).get(5, TimeUnit.SECONDS);
+
+        assertThat(primero.destino()).isEqualTo(CountUploadOutcome.Destino.EN_COLA);
+        assertThat(primero.documentoId()).isEmpty();
+        assertThat(cliente.documentosSubidos).isEmpty();
+        assertThat(store.size()).isEqualTo(1);
+
+        cliente.fallo = null;
+        ahora.set(T0.plusMillis(properties.getRetryIntervalMs()));
+
+        assertThat(servicio.retryDue()).isEqualTo(1);
+        assertThat(cliente.documentosSubidos).containsExactly("10190");
+        assertThat(store.size()).isZero();
+        assertThat(avisos).hasSize(1);
+        assertThat(avisos.get(0).documentoId()).isEqualTo("10190");
+    }
+
+    @Test
+    void unRechazoAlCrearDejaElConteoEnLaCarpetaSinSubirlo() throws Exception {
+        ClienteCreador cliente = new ClienteCreador();
+        cliente.fallo = CountUploadClient.Creacion.fallida(CountUploadOutcome.enArchivo("tienda inexistente"));
+
+        CountUploadOutcome desenlace = servicio(cliente).submit(conteoLibre("libre-115-1"), csv)
+                .get(5, TimeUnit.SECONDS);
+
+        assertThat(desenlace.destino()).isEqualTo(CountUploadOutcome.Destino.ARCHIVO);
+        assertThat(desenlace.detalle()).isEqualTo("tienda inexistente");
+        assertThat(cliente.documentosSubidos).isEmpty();
+        assertThat(store.size()).isZero();
+        assertThat(Files.exists(csv)).isTrue();
+    }
+
+    @Test
+    void unConteoConDocumentoNoIntentaCrearOtro() throws Exception {
+        ClienteCreador cliente = new ClienteCreador();
+
+        CountUploadOutcome desenlace = servicio(cliente).submit(conteo(), csv).get(5, TimeUnit.SECONDS);
+
+        assertThat(cliente.creados).hasValue(0);
+        assertThat(cliente.documentosSubidos).containsExactly("10072");
+        assertThat(desenlace.documentoId()).isEmpty();
     }
 }

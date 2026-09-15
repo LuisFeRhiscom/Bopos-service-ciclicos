@@ -64,6 +64,8 @@ public class CountUploadService {
      */
     private final Set<String> enCurso = ConcurrentHashMap.newKeySet();
     private final AtomicLong secuencia = new AtomicLong();
+    /** Serializa la creacion de documentos: dos intentos del mismo conteo crearian dos. */
+    private final Object cerrojoCreacion = new Object();
     private final ExecutorService pool;
 
     public CountUploadService(CountUploadClient client, PendingUploadStore store, UploadProperties properties,
@@ -121,7 +123,8 @@ public class CountUploadService {
 
         PendingUpload pendiente = PendingUpload.nuevo(UUID.randomUUID().toString(), result.clientId(),
                 result.messageId(), csv.toAbsolutePath().toString(), result.businessUnitReferenceId(),
-                result.physicalCountDocumentId(), clock.instant());
+                result.physicalCountDocumentId(), clock.instant(), result.documentReferenceText(),
+                result.longDescription(), result.percentageDeviation());
 
         // Sin spool no hay reintento, pero el intento inmediato sigue teniendo sentido.
         boolean retenido = store.save(pendiente, result.inventoryXml());
@@ -204,22 +207,19 @@ public class CountUploadService {
         }
         MDC.put(LogFields.CLIENT_ID, pendiente.clientId());
         try {
-            CountUploadOutcome desenlace = client.upload(inventoryXml, pendiente.businessUnitReferenceId(),
-                    pendiente.physicalCountDocumentId());
-
-            if (desenlace.subido()) {
-                metrics.recordUploadSent();
-                if (desenlace.cerrado()) {
-                    apartar(Path.of(pendiente.csvPath()));
-                }
-                store.remove(pendiente.uploadId());
-                return desenlace;
+            if (!pendiente.creaDocumento()) {
+                return aplicar(pendiente, client.upload(inventoryXml, pendiente.businessUnitReferenceId(),
+                        pendiente.physicalCountDocumentId()), retenido);
             }
-            if (!desenlace.reintentable() || !retenido) {
-                store.remove(pendiente.uploadId());
-                return desenlace;
+            CountUploadClient.Creacion creacion = documentoPara(pendiente);
+            if (!creacion.ok()) {
+                return aplicar(pendiente, creacion.fallo(), retenido);
             }
-            return aplazar(pendiente, desenlace);
+            String documento = creacion.documentoId();
+            CountUploadOutcome desenlace = client.upload(
+                    CountUploadClient.rellenarDocumento(inventoryXml, documento),
+                    pendiente.businessUnitReferenceId(), documento);
+            return aplicar(pendiente, desenlace, retenido).conDocumento(documento);
 
         } catch (RuntimeException e) {
             // El cliente no deberia lanzar; si lo hace, el conteo no se pierde por ello.
@@ -231,6 +231,46 @@ public class CountUploadService {
         } finally {
             MDC.remove(LogFields.CLIENT_ID);
             enCurso.remove(pendiente.uploadId());
+        }
+    }
+
+    /** Refleja el desenlace en el spool y en el archivo, y decide si queda otro intento. */
+    private CountUploadOutcome aplicar(PendingUpload pendiente, CountUploadOutcome desenlace, boolean retenido) {
+        if (desenlace.subido()) {
+            metrics.recordUploadSent();
+            if (desenlace.cerrado()) {
+                apartar(Path.of(pendiente.csvPath()));
+            }
+            store.remove(pendiente.uploadId());
+            return desenlace;
+        }
+        if (!desenlace.reintentable() || !retenido) {
+            store.remove(pendiente.uploadId());
+            return desenlace;
+        }
+        return aplazar(pendiente, desenlace);
+    }
+
+    /**
+     * Documento del conteo: el que ya se creo en un intento o envio anterior, o uno nuevo.
+     *
+     * <p>Serializado porque el intento inmediato, el barrido y un reenvio de la APK pueden
+     * llegar a la vez con el mismo conteo. Solo espera quien crea, y crear es poco frecuente.</p>
+     */
+    private CountUploadClient.Creacion documentoPara(PendingUpload pendiente) {
+        synchronized (cerrojoCreacion) {
+            Optional<String> previo = store.documentoCreado(pendiente.messageId());
+            if (previo.isPresent()) {
+                return CountUploadClient.Creacion.creado(previo.get());
+            }
+            CountUploadClient.Creacion creacion = client.crearDocumento(pendiente.businessUnitReferenceId(),
+                    pendiente.documentReferenceText(), pendiente.longDescription(),
+                    pendiente.percentageDeviation());
+            if (creacion.ok() && !store.recordarDocumento(pendiente.messageId(), creacion.documentoId())) {
+                log.error("Documento creado sin poder recordarlo, un reenvio del conteo crearia otro "
+                        + "documento={} messageId={}", creacion.documentoId(), pendiente.messageId());
+            }
+            return creacion;
         }
     }
 

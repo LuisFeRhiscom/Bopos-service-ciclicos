@@ -111,7 +111,10 @@ public class CountResultReceiver {
                     message.path("content").asText(""), messageId,
                     message.path("inventoryXml").asText(""),
                     text(message, "businessUnitReferenceId"),
-                    text(message, "physicalCountDocumentId"));
+                    text(message, "physicalCountDocumentId"),
+                    text(message, "documentReferenceText"),
+                    text(message, "longDescription"),
+                    text(message, "percentageDeviation"));
             validate(result);
 
             // El CSV se escribe antes de intentar nada: si el conteo llego, no se pierde

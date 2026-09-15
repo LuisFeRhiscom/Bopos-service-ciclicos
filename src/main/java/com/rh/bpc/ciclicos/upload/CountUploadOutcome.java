@@ -14,6 +14,7 @@ import java.util.List;
  * @param fallidos     articulos que BoposSuite no pudo procesar
  * @param detalle      mensaje del servicio, para el log y para el operario
  * @param reintentable si volver a intentarlo puede dar otro resultado
+ * @param documentoId  documento que el servicio creo para el conteo, vacio si no creo ninguno
  */
 public record CountUploadOutcome(
         Destino destino,
@@ -24,7 +25,8 @@ public record CountUploadOutcome(
         int descartados,
         List<String> fallidos,
         String detalle,
-        boolean reintentable) {
+        boolean reintentable,
+        String documentoId) {
 
     /** Donde acabo el conteo que devolvio la APK. */
     public enum Destino {
@@ -40,12 +42,20 @@ public record CountUploadOutcome(
         desviados = desviados == null ? List.of() : List.copyOf(desviados);
         fallidos = fallidos == null ? List.of() : List.copyOf(fallidos);
         detalle = detalle == null ? "" : detalle;
+        documentoId = documentoId == null ? "" : documentoId;
     }
 
     /** Desenlace definitivo, sin reintento. */
     public CountUploadOutcome(Destino destino, boolean cerrado, List<String> desviados, int actualizados,
                               int insertados, int descartados, List<String> fallidos, String detalle) {
         this(destino, cerrado, desviados, actualizados, insertados, descartados, fallidos, detalle, false);
+    }
+
+    public CountUploadOutcome(Destino destino, boolean cerrado, List<String> desviados, int actualizados,
+                              int insertados, int descartados, List<String> fallidos, String detalle,
+                              boolean reintentable) {
+        this(destino, cerrado, desviados, actualizados, insertados, descartados, fallidos, detalle,
+                reintentable, "");
     }
 
     /**
@@ -67,6 +77,12 @@ public record CountUploadOutcome(
     /** Aceptado y encolado: el ACK no espero al desenlace real. */
     public static CountUploadOutcome enCola(String detalle) {
         return new CountUploadOutcome(Destino.EN_COLA, false, List.of(), 0, 0, 0, List.of(), detalle, true);
+    }
+
+    /** El mismo desenlace con el documento creado, para que la APK lo adopte. */
+    public CountUploadOutcome conDocumento(String documento) {
+        return new CountUploadOutcome(destino, cerrado, desviados, actualizados, insertados, descartados,
+                fallidos, detalle, reintentable, documento);
     }
 
     /** Hay articulos por recontar, asi que el documento no se cerro. */

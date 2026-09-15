@@ -38,6 +38,8 @@ public class PendingUploadStore {
 
     private static final String META_SUFFIX = ".json";
     private static final String BODY_SUFFIX = ".xml";
+    private static final String DOCUMENTS_DIR = "documentos-creados";
+    private static final String DOCUMENT_SUFFIX = ".id";
 
     private final Map<String, PendingUpload> index = new ConcurrentHashMap<>();
     private final ObjectMapper objectMapper;
@@ -151,11 +153,53 @@ public class PendingUploadStore {
         return index.size();
     }
 
+    /**
+     * Documento que el servicio ya creo en BoposSuite para ese conteo.
+     *
+     * <p>Se guarda aparte de la subida, en un subdirectorio que {@link #load()} no recorre: la
+     * subida se borra al terminar, y un reenvio posterior del mismo conteo tiene que encontrar
+     * el documento para no crear otro.</p>
+     */
+    public Optional<String> documentoCreado(String messageId) {
+        Path archivo = documentOf(messageId);
+        if (!Files.isRegularFile(archivo)) {
+            return Optional.empty();
+        }
+        try {
+            String documento = Files.readString(archivo, StandardCharsets.UTF_8).trim();
+            return documento.isEmpty() ? Optional.empty() : Optional.of(documento);
+        } catch (IOException e) {
+            log.error("No se pudo leer el documento creado messageId={} error={}", messageId, e.toString(), e);
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Recuerda el documento creado para un conteo.
+     *
+     * @return false si no quedo en disco, en cuyo caso un reenvio crearia otro documento
+     */
+    public boolean recordarDocumento(String messageId, String documentoId) {
+        try {
+            Files.createDirectories(directory.resolve(DOCUMENTS_DIR));
+            SpoolFiles.writeAtomically(documentOf(messageId), documentoId);
+            return true;
+        } catch (IOException | RuntimeException e) {
+            log.error("No se pudo recordar el documento creado messageId={} documento={} error={}",
+                    messageId, documentoId, e.toString(), e);
+            return false;
+        }
+    }
+
     private Path metaOf(String uploadId) {
         return directory.resolve(SpoolFiles.safeName(uploadId) + META_SUFFIX);
     }
 
     private Path bodyOf(String uploadId) {
         return directory.resolve(SpoolFiles.safeName(uploadId) + BODY_SUFFIX);
+    }
+
+    private Path documentOf(String messageId) {
+        return directory.resolve(DOCUMENTS_DIR).resolve(SpoolFiles.safeName(messageId) + DOCUMENT_SUFFIX);
     }
 }

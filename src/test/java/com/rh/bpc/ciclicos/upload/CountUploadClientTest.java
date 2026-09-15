@@ -3,6 +3,7 @@ package com.rh.bpc.ciclicos.upload;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.rh.bpc.ciclicos.config.CatalogProperties;
+import com.rh.bpc.ciclicos.config.UploadProperties;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,7 +27,11 @@ class CountUploadClientTest {
         final List<String> cuerpos = new ArrayList<>();
 
         ClienteFalso(CatalogProperties p) {
-            super(p);
+            this(p, new UploadProperties());
+        }
+
+        ClienteFalso(CatalogProperties p, UploadProperties u) {
+            super(p, u);
         }
 
         @Override
@@ -193,5 +198,101 @@ class CountUploadClientTest {
 
         assertThat(r.destino()).isEqualTo(CountUploadOutcome.Destino.BOPOSSUITE);
         assertThat(r.cerrado()).isFalse();
+    }
+
+    @Test
+    void conElCierreApagadoElDocumentoQuedaAbierto() {
+        UploadProperties sinCierre = new UploadProperties();
+        sinCierre.setFinalizeOnCleanUpdate(false);
+        ClienteFalso cliente = new ClienteFalso(propiedades(), sinCierre);
+        cliente.respuestas.put("updateCycleCountDocumentDetail", actualizacionOk(""));
+
+        CountUploadOutcome r = cliente.upload(XML, "115", "10072");
+
+        assertThat(r.destino()).isEqualTo(CountUploadOutcome.Destino.BOPOSSUITE);
+        assertThat(r.cerrado()).isFalse();
+        assertThat(r.necesitaReconteo()).isFalse();
+        // Las lineas subieron y el documento sigue abierto: no se llamo a finalize.
+        assertThat(cliente.llamados).containsExactly("updateCycleCountDocumentDetail");
+    }
+
+    @Test
+    void porDefectoElCierreSigueEncadenado() {
+        ClienteFalso cliente = new ClienteFalso(propiedades());
+        cliente.respuestas.put("updateCycleCountDocumentDetail", actualizacionOk(""));
+        cliente.respuestas.put("finalizeCycleCountDocument", actualizacionOk(""));
+
+        CountUploadOutcome r = cliente.upload(XML, "115", "10072");
+
+        assertThat(r.cerrado()).isTrue();
+        // Por esta via no hay a quien pedirle el finalize, asi que viene encendido.
+        assertThat(cliente.llamados)
+                .containsExactly("updateCycleCountDocumentDetail", "finalizeCycleCountDocument");
+    }
+
+    @Test
+    void crearDocumentoDevuelveElIdentificadorYOmiteLaDescripcionVacia() {
+        ClienteFalso cliente = new ClienteFalso(propiedades());
+        cliente.respuestas.put("createCycleCountDocument",
+                "<r><responseMessage>success</responseMessage>"
+                        + "<inventoryResponseCode>01</inventoryResponseCode>"
+                        + "<physicalCountDocumentId>10190</physicalCountDocumentId></r>");
+
+        CountUploadClient.Creacion r = cliente.crearDocumento("115", "Pasillo 3", " ", "10");
+
+        assertThat(r.ok()).isTrue();
+        assertThat(r.documentoId()).isEqualTo("10190");
+        assertThat(cliente.llamados).containsExactly("createCycleCountDocument");
+        assertThat(cliente.cuerpos.get(0))
+                .contains("<businessUnitReferenceId>115</businessUnitReferenceId>")
+                .contains("<documentReferenceText>Pasillo 3</documentReferenceText>")
+                .contains("<percentageDeviation>10</percentageDeviation>")
+                .doesNotContain("longDescription");
+    }
+
+    @Test
+    void unRechazoAlCrearElDocumentoNoSeReintenta() {
+        ClienteFalso cliente = new ClienteFalso(propiedades());
+        cliente.respuestas.put("createCycleCountDocument",
+                "<r><responseMessage>error</responseMessage><errorMessage>tienda inexistente</errorMessage></r>");
+
+        CountUploadClient.Creacion r = cliente.crearDocumento("999", "Pasillo 3", "", "10");
+
+        assertThat(r.ok()).isFalse();
+        assertThat(r.fallo().destino()).isEqualTo(CountUploadOutcome.Destino.ARCHIVO);
+        assertThat(r.fallo().reintentable()).isFalse();
+        assertThat(r.fallo().detalle()).isEqualTo("tienda inexistente");
+    }
+
+    @Test
+    void sinRespuestaAlCrearElDocumentoSeReintenta() {
+        ClienteFalso cliente = new ClienteFalso(propiedades());
+
+        CountUploadClient.Creacion r = cliente.crearDocumento("115", "Pasillo 3", "", "10");
+
+        assertThat(r.ok()).isFalse();
+        assertThat(r.fallo().reintentable()).isTrue();
+    }
+
+    @Test
+    void unaCreacionSinIdentificadorNoSeDaPorBuena() {
+        ClienteFalso cliente = new ClienteFalso(propiedades());
+        cliente.respuestas.put("createCycleCountDocument",
+                "<r><inventoryResponseCode>01</inventoryResponseCode></r>");
+
+        CountUploadClient.Creacion r = cliente.crearDocumento("115", "Pasillo 3", "", "10");
+
+        assertThat(r.ok()).isFalse();
+        assertThat(r.fallo().reintentable()).isFalse();
+    }
+
+    @Test
+    void elDocumentoCreadoSoloSeEscribeDondeLaApkLoDejoVacio() {
+        assertThat(CountUploadClient.rellenarDocumento(
+                "<a><ext:DocumentIdentifier></ext:DocumentIdentifier></a>", "10190"))
+                .isEqualTo("<a><ext:DocumentIdentifier>10190</ext:DocumentIdentifier></a>");
+        assertThat(CountUploadClient.rellenarDocumento(
+                "<a><ext:DocumentIdentifier>10072</ext:DocumentIdentifier></a>", "10190"))
+                .isEqualTo("<a><ext:DocumentIdentifier>10072</ext:DocumentIdentifier></a>");
     }
 }

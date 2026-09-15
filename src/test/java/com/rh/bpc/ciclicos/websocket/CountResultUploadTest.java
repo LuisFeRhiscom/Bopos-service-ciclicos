@@ -161,4 +161,20 @@ class CountResultUploadTest {
         assertThat(ack.path("actualizados").asInt()).isZero();
         assertThat(Files.exists(escrito)).isTrue();
     }
+
+    @Test
+    void elDocumentoCreadoViajaEnElAck() throws Exception {
+        receptor(new CountUploadOutcome(CountUploadOutcome.Destino.BOPOSSUITE, true, List.of(),
+                1, 1, 0, List.of(), "ok").conDocumento("10190")).receive(mensaje(true), connection);
+
+        assertThat(ack().path("documentoId").asText()).isEqualTo("10190");
+    }
+
+    @Test
+    void sinDocumentoCreadoElAckNoTraeElCampo() throws Exception {
+        receptor(new CountUploadOutcome(CountUploadOutcome.Destino.BOPOSSUITE, true, List.of(),
+                1, 1, 0, List.of(), "ok")).receive(mensaje(true), connection);
+
+        assertThat(ack().has("documentoId")).isFalse();
+    }
 }

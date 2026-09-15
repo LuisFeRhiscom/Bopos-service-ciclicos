@@ -20,7 +20,7 @@ public final class UploadFixtures {
 
     /** Cliente que devuelve siempre el mismo desenlace, sin abrir ningun socket. */
     public static CountUploadClient cliente(Supplier<CountUploadOutcome> desenlace) {
-        return new CountUploadClient(new CatalogProperties()) {
+        return new CountUploadClient(new CatalogProperties(), new UploadProperties()) {
             @Override
             public boolean isConfigured() {
                 return true;

@@ -27,6 +27,21 @@ public class UploadProperties {
     private boolean enabled = true;
 
     /**
+     * Si el servicio cierra el documento cuando la actualizacion sale sin desviacion.
+     *
+     * <p>La APK ya no lo hace: subir las lineas y cerrar el documento son dos actos con su
+     * endpoint cada uno, y encadenarlos dejaba el conteo cerrado por haber pulsado
+     * Sincronizar. Aqui sigue en true porque no hay nadie a quien pedirle el cierre: el
+     * operario que devuelve por esta via trabaja sin acceso a BoposSuite, que es la razon
+     * de que vaya por el PC.</p>
+     *
+     * <p>En false el documento queda abierto con las lineas subidas, y cerrarlo pasa a ser
+     * tarea de una persona desde BoposSuite. Ponerlo en false sin avisar a operaciones deja
+     * documentos abiertos que nadie esta esperando cerrar.</p>
+     */
+    private boolean finalizeOnCleanUpdate = true;
+
+    /**
      * Directorio del spool de subidas pendientes. Relativo al directorio de trabajo del
      * proceso, igual que {@code config/}.
      */
@@ -69,6 +84,14 @@ public class UploadProperties {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public boolean isFinalizeOnCleanUpdate() {
+        return finalizeOnCleanUpdate;
+    }
+
+    public void setFinalizeOnCleanUpdate(boolean finalizeOnCleanUpdate) {
+        this.finalizeOnCleanUpdate = finalizeOnCleanUpdate;
     }
 
     public Path getSpoolPath() {

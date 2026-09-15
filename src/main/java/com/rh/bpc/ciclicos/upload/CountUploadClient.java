@@ -1,6 +1,7 @@
 package com.rh.bpc.ciclicos.upload;
 
 import com.rh.bpc.ciclicos.config.CatalogProperties;
+import com.rh.bpc.ciclicos.config.UploadProperties;
 import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -9,7 +10,11 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.slf4j.Logger;
@@ -32,6 +37,10 @@ import org.w3c.dom.NodeList;
  * <p>Nunca se manda {@code forceFinalize}. Saltarse el umbral de desviacion es una decision
  * de persona y este es un proceso desatendido.</p>
  *
+ * <p>Que el cierre se encadene a la actualizacion depende de
+ * {@code count-upload.finalize-on-clean-update}. Viene en true: por esta via no hay a quien
+ * pedirle el finalize, porque el operario que la usa no alcanza BoposSuite.</p>
+ *
  * <p>La respuesta se lee con un parser XML y no con expresiones regulares. La diferencia
  * importa en un solo punto, pero es el que decide si el documento se cierra: si BoposSuite
  * devuelve los articulos desviados como estructuras en lugar de como texto, una regex de
@@ -46,16 +55,21 @@ public class CountUploadClient {
 
     private static final String ACTUALIZAR = "updateCycleCountDocumentDetail";
     private static final String FINALIZAR = "finalizeCycleCountDocument";
+    private static final String CREAR = "createCycleCountDocument";
+    private static final Pattern DOCUMENTO_VACIO =
+            Pattern.compile("(<(?:\\w+:)?DocumentIdentifier>)\\s*(</(?:\\w+:)?DocumentIdentifier>)");
     private static final String CODIGO_EXITO = "01";
     /** Nombres con los que BoposSuite identifica un articulo dentro de una estructura. */
     private static final List<String> CAMPOS_ID =
             List.of("itemid", "productid", "itemcode", "sku", "id", "code");
 
     private final CatalogProperties properties;
+    private final UploadProperties uploadProperties;
     private final HttpClient http;
 
-    public CountUploadClient(CatalogProperties properties) {
+    public CountUploadClient(CatalogProperties properties, UploadProperties uploadProperties) {
         this.properties = properties;
+        this.uploadProperties = uploadProperties;
         this.http = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
@@ -109,11 +123,91 @@ public class CountUploadClient {
                     actualizados, insertados, descartados, fallidos, detalle);
         }
 
-        boolean cerrado = finalizar(businessUnitReferenceId, physicalCountDocumentId);
+        // Con la propiedad en false el documento queda abierto y lo cierra una persona. La
+        // APK ya no encadena update y finalize: son dos actos distintos, y encadenarlos
+        // cerraba el conteo por haber pulsado Sincronizar. Aqui sigue encendido por defecto
+        // porque el operario que devuelve por esta via no alcanza BoposSuite para cerrarlo.
+        boolean cerrado = uploadProperties.isFinalizeOnCleanUpdate()
+                && finalizar(businessUnitReferenceId, physicalCountDocumentId);
         log.info("Conteo subido a BoposSuite documento={} actualizados={} insertados={} cerrado={}",
                 physicalCountDocumentId, actualizados, insertados, cerrado);
         return new CountUploadOutcome(CountUploadOutcome.Destino.BOPOSSUITE, cerrado, List.of(),
                 actualizados, insertados, descartados, fallidos, detalle);
+    }
+
+    /**
+     * Documento creado, o el desenlace con el que se trata el conteo si no se pudo crear.
+     *
+     * @param documentoId identificador que asigno BoposSuite, null si fallo
+     * @param fallo       desenlace del fallo, null si se creo
+     */
+    public record Creacion(String documentoId, CountUploadOutcome fallo) {
+
+        public static Creacion creado(String documentoId) {
+            return new Creacion(documentoId, null);
+        }
+
+        public static Creacion fallida(CountUploadOutcome fallo) {
+            return new Creacion(null, fallo);
+        }
+
+        public boolean ok() {
+            return documentoId != null;
+        }
+    }
+
+    /**
+     * Crea en BoposSuite el documento de un conteo que nacio en la APK sin el.
+     *
+     * <p>Mismo contrato que usa la APK en linea: {@code longDescription} se omite si viene
+     * vacia, para que el documento no quede con una descripcion en blanco, y
+     * {@code subtypeInvId} no se manda porque el servicio aplica su subinventario por defecto.</p>
+     *
+     * <p>Nunca lanza. Un rechazo no se reintenta; un servidor mudo o una respuesta ilegible si.
+     * El error se reconoce igual que en la APK: {@code responseMessage} en error, o un
+     * {@code inventoryResponseCode} distinto de 01 cuando viene.</p>
+     */
+    public Creacion crearDocumento(String businessUnitReferenceId, String documentReferenceText,
+                                   String longDescription, String percentageDeviation) {
+        if (!isConfigured()) {
+            return Creacion.fallida(CountUploadOutcome.enArchivo("BoposSuite no esta configurado en el servicio"));
+        }
+        Map<String, String> parametros = new LinkedHashMap<>();
+        parametros.put("businessUnitReferenceId", businessUnitReferenceId);
+        parametros.put("documentReferenceText", documentReferenceText);
+        if (longDescription != null && !longDescription.isBlank()) {
+            parametros.put("longDescription", longDescription.trim());
+        }
+        parametros.put("percentageDeviation", percentageDeviation);
+
+        String respuesta = post(CREAR, sobre(CREAR, parametros));
+        if (respuesta.isEmpty()) {
+            return Creacion.fallida(CountUploadOutcome.reintentable("BoposSuite no respondio a la creacion del documento"));
+        }
+        Document creacion = parse(respuesta);
+        if (creacion == null) {
+            return Creacion.fallida(CountUploadOutcome.reintentable("la respuesta de la creacion no es XML legible"));
+        }
+        String codigo = tag(creacion, "inventoryResponseCode");
+        if ("error".equalsIgnoreCase(tag(creacion, "responseMessage"))
+                || (!codigo.isEmpty() && !CODIGO_EXITO.equals(codigo))) {
+            return Creacion.fallida(CountUploadOutcome.enArchivo(motivo(creacion)));
+        }
+        String documentoId = tag(creacion, "physicalCountDocumentId");
+        if (documentoId.isEmpty()) {
+            return Creacion.fallida(CountUploadOutcome.enArchivo("BoposSuite no devolvio el documento creado"));
+        }
+        log.info("Documento creado en BoposSuite documento={} tienda={}", documentoId, businessUnitReferenceId);
+        return Creacion.creado(documentoId);
+    }
+
+    /**
+     * Escribe el documento creado en el XML que armo la APK, que lo trae vacio porque aun no
+     * existia. Es lo unico que el servicio toca del XML: uno que ya trae documento no cambia.
+     */
+    static String rellenarDocumento(String inventoryXml, String documentoId) {
+        return DOCUMENTO_VACIO.matcher(inventoryXml)
+                .replaceFirst("$1" + Matcher.quoteReplacement(escape(documentoId)) + "$2");
     }
 
     private boolean finalizar(String businessUnitReferenceId, String physicalCountDocumentId) {
@@ -155,6 +249,22 @@ public class CountUploadClient {
                  </soapenv:Body>
                 </soapenv:Envelope>
                 """.formatted(servicio, parametro, escape(valor), parametro, servicio);
+    }
+
+    /** Sobre SOAP con varios parametros, en el orden dado. */
+    private static String sobre(String servicio, Map<String, String> parametros) {
+        StringBuilder cuerpo = new StringBuilder();
+        parametros.forEach((nombre, valor) -> cuerpo.append("   <").append(nombre).append('>')
+                .append(escape(valor)).append("</").append(nombre).append(">\n"));
+        return """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
+                 <soapenv:Body>
+                  <ns:%s xmlns:ns="http://ofbiz.apache.org/service/">
+                %s  </ns:%s>
+                 </soapenv:Body>
+                </soapenv:Envelope>
+                """.formatted(servicio, cuerpo, servicio);
     }
 
     /** Aislado para que las pruebas lo sustituyan sin abrir un socket. */

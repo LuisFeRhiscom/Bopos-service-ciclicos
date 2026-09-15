@@ -116,16 +116,23 @@ APK ─► ApkWebSocketHandler ─► CountResultReceiver ─► UploadFileWrite
                                      └── CountUploadService ─► CountUploadClient ─► BoposSuite
                                                │                  (SOAP)
                                                ├─ pool propio, no el hilo del WebSocket
+                                               ├─ crea el documento si el conteo no lo trae
                                                ├─ PendingUploadStore: spool de reintento
                                                └─ apartado a csv.processed-path si cerró
 ```
 
 La escritura del CSV se atiende en el hilo del propio WebSocket: el mensaje llega completo en
-memoria y la única operación costosa es una escritura local. La subida a BoposSuite no: son dos
+memoria y la única operación costosa es una escritura local. La subida a BoposSuite no: son hasta tres
 llamadas SOAP encadenadas, cada una con su `catalog.timeout-ms`, y hacerlas ahí dejaría muda la
 sesión de esa APK todo ese tiempo. Va en un pool propio y el ACK espera el desenlace como mucho
 `count-upload.reply-timeout-ms`; lo que tarde más se responde como encolado y el resultado llega
 después en un `COUNT_UPLOAD_RESULT`.
+
+Un conteo libre llega sin documento. El servicio lo crea con `createCycleCountDocument` antes de
+subir y lo anota contra el `messageId` en `documentos-creados/`, dentro del spool, porque la
+subida se borra al terminar y un reenvío del mismo conteo tiene que encontrarlo. La creación está
+serializada: el intento inmediato, el barrido y un reenvío de la APK pueden coincidir, y dos
+creaciones del mismo conteo dejarían dos documentos en BoposSuite.
 
 El orden importa: **primero el disco, después la red**. Si BoposSuite está caído el conteo ya está
 a salvo, y lo que se decide luego es sólo quién lo sube. Un fallo temporal entra en

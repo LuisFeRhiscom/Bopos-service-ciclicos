@@ -308,7 +308,7 @@ relativas (`./input`) se resuelven contra el directorio de trabajo del proceso.
 | `websocket.pending.max-attempts` | | `3` | Envíos por cliente antes de rendirse con un mensaje |
 | `websocket.pending.max-bytes` | | `1073741824` | Tope de disco del spool (1 GiB). Complementa al tope por cantidad |
 | `count-upload.enabled` | | `true` | Sube a BoposSuite el conteo que devuelve la APK |
-| `count-upload.spool-path` | | `upload-spool` | Carpeta de las subidas pendientes de reintento |
+| `count-upload.spool-path` | | `upload-spool` | Carpeta de las subidas pendientes de reintento, y en `documentos-creados/` los documentos creados para conteos libres |
 | `count-upload.reply-timeout-ms` | | `10000` | Espera del ACK por el desenlace antes de responder "en cola" |
 | `count-upload.retry-interval-ms` | | `60000` | Periodo del barrido que reintenta las subidas |
 | `count-upload.max-attempts` | | `5` | Intentos por conteo antes de dejarlo para gestión manual |
@@ -513,9 +513,23 @@ queda en la carpeta y lo sube el operador.
 | `content` | sí | CSV completo, tal cual debe quedar en el archivo |
 | `fileName` | no | Nombre propuesto. Si falta se usa `conteo.csv` |
 | `messageId` | no | Se devuelve en la confirmación para correlacionar |
-| `inventoryXml` | no | Documento ARTS para BoposSuite. Sin él el conteo sólo se escribe en la carpeta |
+| `inventoryXml` | no | Documento ARTS para BoposSuite con todas las líneas: solo las contadas llevan `DispatchGuideNumber`, y BoposSuite deja como están las demás. Sin él el conteo sólo se escribe en la carpeta |
 | `businessUnitReferenceId` | no | Tienda, necesaria para cerrar el documento |
-| `physicalCountDocumentId` | no | Documento, necesario para cerrarlo |
+| `physicalCountDocumentId` | no | Documento, necesario para cerrarlo. Vacío si el servicio debe crearlo |
+| `documentReferenceText` | no | Referencia del documento a crear. Con ella y sin `physicalCountDocumentId`, el servicio crea el documento |
+| `longDescription` | no | Descripción del documento a crear. Si viene vacía no se manda a BoposSuite |
+| `percentageDeviation` | no | Umbral de desviación por línea del documento a crear |
+
+**Conteo libre sin documento.** La APK crea el conteo sin llamar a BoposSuite y lo devuelve con
+`physicalCountDocumentId` vacío, los tres campos de creación y un `messageId` estable. Antes de
+subir, el servicio llama a `createCycleCountDocument`, anota el documento contra ese `messageId`
+en `count-upload.spool-path/documentos-creados/` y escribe el identificador en el
+`DocumentIdentifier` vacío del XML. Un reenvío del mismo conteo, o un reintento del barrido,
+reutiliza el documento anotado en lugar de crear otro. El CSV de ese conteo llega con `New` en
+`Cód. Documento`: el servicio lo escribe tal cual y no lo reescribe con el documento creado. La
+APK lo nombra con la fecha de creación del conteo (`ConteoCiclico_New_20260915-1120.csv`) y el
+servicio le agrega la de recepción, como a cualquier otro. La creación sigue la misma regla que la
+subida: un rechazo deja el conteo en la carpeta y un fallo temporal entra en el spool.
 
 **La cabecera y el orden de las columnas los decide la APK.** El servicio no impone esquema ni
 valida el contenido: escribe lo que recibe. Lo mismo con `inventoryXml`: se reenvía sin
@@ -550,6 +564,7 @@ Con `status: "OK"` el CSV ya está en disco y los campos del desenlace dicen qu�
 | `reintentando` | `true` si el conteo sigue en cola de reintento |
 | `detalle` | Mensaje del servicio, para el log y para el operario |
 | `path` | Ruta del CSV, sólo cuando no llegó a subirse |
+| `documentoId` | Documento que el servicio creó para un conteo libre. Viene también en `COUNT_UPLOAD_RESULT` |
 
 **Nunca se manda `forceFinalize`.** Saltarse el umbral de desviación es una decisión de persona y
 este es un proceso desatendido: con artículos desviados el documento queda abierto.

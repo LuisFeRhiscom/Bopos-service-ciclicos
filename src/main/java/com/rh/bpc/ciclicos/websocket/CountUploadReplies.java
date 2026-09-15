@@ -40,6 +40,9 @@ final class CountUploadReplies {
         if (!desenlace.detalle().isBlank()) {
             response.put("detalle", desenlace.detalle());
         }
+        if (!desenlace.documentoId().isBlank()) {
+            response.put("documentoId", desenlace.documentoId());
+        }
         if (desenlace.necesitaReconteo()) {
             var desviados = response.putArray("desviados");
             desenlace.desviados().forEach(desviados::add);
