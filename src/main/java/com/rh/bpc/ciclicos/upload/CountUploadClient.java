@@ -3,6 +3,7 @@ package com.rh.bpc.ciclicos.upload;
 import com.rh.bpc.ciclicos.config.CatalogProperties;
 import com.rh.bpc.ciclicos.config.UploadProperties;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -78,6 +79,34 @@ public class CountUploadClient {
     /** true si hay endpoint configurado. La tienda viaja en cada conteo, no en la config. */
     public boolean isConfigured() {
         return properties.getSoapUrl() != null && !properties.getSoapUrl().isBlank();
+    }
+
+    /**
+     * true si BoposSuite contesta ahora mismo.
+     *
+     * <p>Se pregunta antes de tocar el conteo, y con una espera mas corta que la de la
+     * subida: lo unico que hay que saber aqui es si tiene sentido intentarlo, y el operario
+     * esta delante esperando la respuesta.</p>
+     */
+    public boolean alcanzable() {
+        if (!isConfigured()) {
+            return false;
+        }
+        String base = properties.getSoapUrl().replaceAll("/+$", "");
+        try {
+            HttpRequest peticion = HttpRequest.newBuilder(URI.create(base + "/" + CREAR + "?wsdl"))
+                    .timeout(Duration.ofMillis(uploadProperties.getProbeTimeoutMs()))
+                    .GET()
+                    .build();
+            int codigo = http.send(peticion, HttpResponse.BodyHandlers.discarding()).statusCode();
+            return codigo >= 200 && codigo < 300;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (IOException | RuntimeException e) {
+            log.warn("BoposSuite no contesta a la comprobacion error={}", e.toString());
+            return false;
+        }
     }
 
     /**

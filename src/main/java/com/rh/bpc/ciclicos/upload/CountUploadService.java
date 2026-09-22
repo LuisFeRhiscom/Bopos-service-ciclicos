@@ -68,6 +68,11 @@ public class CountUploadService {
     private final Object cerrojoCreacion = new Object();
     private final ExecutorService pool;
 
+    /** true si BoposSuite contesta ahora mismo y tiene sentido intentar la subida. */
+    public boolean suiteAlcanzable() {
+        return client.alcanzable();
+    }
+
     public CountUploadService(CountUploadClient client, PendingUploadStore store, UploadProperties properties,
                               CsvProperties csvProperties, ProcessingMetrics metrics,
                               List<UploadOutcomeListener> listeners, Clock clock) {

@@ -20,10 +20,20 @@ public final class UploadFixtures {
 
     /** Cliente que devuelve siempre el mismo desenlace, sin abrir ningun socket. */
     public static CountUploadClient cliente(Supplier<CountUploadOutcome> desenlace) {
+        return cliente(desenlace, true);
+    }
+
+    /** Igual, pudiendo fingir que BoposSuite no contesta. */
+    public static CountUploadClient cliente(Supplier<CountUploadOutcome> desenlace, boolean alcanzable) {
         return new CountUploadClient(new CatalogProperties(), new UploadProperties()) {
             @Override
             public boolean isConfigured() {
                 return true;
+            }
+
+            @Override
+            public boolean alcanzable() {
+                return alcanzable;
             }
 
             @Override

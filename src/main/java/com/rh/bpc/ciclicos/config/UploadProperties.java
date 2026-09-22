@@ -55,6 +55,14 @@ public class UploadProperties {
     @Min(0)
     private long replyTimeoutMs = 10_000;
 
+    /**
+     * Espera de la comprobacion previa de BoposSuite.
+     *
+     * Mas corta que la subida a proposito: el operario esta delante esperando a que la
+     * APK le diga si puede subir o no.
+     */
+    private long probeTimeoutMs = 5_000;
+
     /** Periodo del barrido que reintenta las subidas que no salieron. */
     @Min(1000)
     private long retryIntervalMs = 60_000;
@@ -108,6 +116,14 @@ public class UploadProperties {
 
     public void setReplyTimeoutMs(long replyTimeoutMs) {
         this.replyTimeoutMs = replyTimeoutMs;
+    }
+
+    public long getProbeTimeoutMs() {
+        return probeTimeoutMs;
+    }
+
+    public void setProbeTimeoutMs(long probeTimeoutMs) {
+        this.probeTimeoutMs = probeTimeoutMs;
     }
 
     public long getRetryIntervalMs() {

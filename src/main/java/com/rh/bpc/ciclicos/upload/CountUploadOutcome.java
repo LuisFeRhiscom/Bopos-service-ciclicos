@@ -35,7 +35,9 @@ public record CountUploadOutcome(
         /** Quedo como archivo en la carpeta del PC, para gestionarlo a mano. */
         ARCHIVO,
         /** Escrito en la carpeta y esperando a que el barrido lo suba. */
-        EN_COLA
+        EN_COLA,
+        /** BoposSuite no contesta. El conteo no se toco: decide el operario. */
+        SIN_SUITE
     }
 
     public CountUploadOutcome {
@@ -75,6 +77,17 @@ public record CountUploadOutcome(
     }
 
     /** Aceptado y encolado: el ACK no espero al desenlace real. */
+    /**
+     * BoposSuite no responde y el conteo queda intacto.
+     *
+     * <p>Ni CSV escrito ni reintentos en marcha: los dos caminos los abre el operario desde
+     * la APK. Dejar el CSV en la carpeta mientras el conteo sigue vivo en el dispositivo es
+     * lo que permitiria cargarlo a mano y subirlo despues, contandolo dos veces.</p>
+     */
+    public static CountUploadOutcome sinSuite(String detalle) {
+        return new CountUploadOutcome(Destino.SIN_SUITE, false, List.of(), 0, 0, 0, List.of(), detalle, false);
+    }
+
     public static CountUploadOutcome enCola(String detalle) {
         return new CountUploadOutcome(Destino.EN_COLA, false, List.of(), 0, 0, 0, List.of(), detalle, true);
     }

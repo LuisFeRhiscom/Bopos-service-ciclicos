@@ -65,8 +65,13 @@ class CountResultUploadTest {
     }
 
     private CountResultReceiver receptor(CountUploadOutcome desenlace) {
+        return receptor(desenlace, true);
+    }
+
+    private CountResultReceiver receptor(CountUploadOutcome desenlace, boolean suiteEnLinea) {
         CountUploadService servicio = UploadFixtures.servicio(
-                UploadFixtures.cliente(() -> desenlace), UploadFixtures.propiedades(tmp.resolve("spool")),
+                UploadFixtures.cliente(() -> desenlace, suiteEnLinea),
+                UploadFixtures.propiedades(tmp.resolve("spool")),
                 csvProperties, metrics, List.of(), java.time.Clock.systemUTC());
 
         return new CountResultReceiver(result -> {
@@ -78,6 +83,11 @@ class CountResultUploadTest {
             return escrito;
         }, Optional.of(servicio), csvProperties, new WebSocketProperties(),
                 UploadFixtures.propiedades(tmp.resolve("spool")), metrics, objectMapper);
+    }
+
+    /** Como el de arriba, pero con BoposSuite sin contestar. */
+    private CountResultReceiver receptorSinSuite() {
+        return receptor(CountUploadOutcome.enArchivo("no deberia llegar aqui"), false);
     }
 
     private JsonNode mensaje(boolean conXml) throws Exception {
@@ -122,6 +132,30 @@ class CountResultUploadTest {
         // El documento sigue abierto: el archivo se queda a la vista.
         assertThat(Files.exists(escrito)).isTrue();
         assertThat(Files.exists(tmp.resolve("procesados/conteo.csv"))).isFalse();
+    }
+
+    @Test
+    void sinBoposSuiteNoSeEscribeNadaYSeDevuelveLaDecisionALaApk() throws Exception {
+        receptorSinSuite().receive(mensaje(true), connection);
+
+        JsonNode ack = ack();
+        assertThat(ack.path("status").asText()).isEqualTo("OK");
+        assertThat(ack.path("destino").asText()).isEqualTo("SIN_SUITE");
+        // Ni CSV ni reintentos: decide el operario, y un archivo en la carpeta lo podria
+        // cargar alguien a mano mientras el conteo sigue vivo en el dispositivo.
+        assertThat(ack.has("path")).isFalse();
+        assertThat(ack.has("reintentando")).isFalse();
+        assertThat(Files.exists(escrito)).isFalse();
+    }
+
+    @Test
+    void sinBoposSuiteUnConteoSoloParaArchivoSeEscribeIgual() throws Exception {
+        receptorSinSuite().receive(mensaje(false), connection);
+
+        JsonNode ack = ack();
+        assertThat(ack.path("destino").asText()).isEqualTo("ARCHIVO");
+        assertThat(ack.path("path").asText()).endsWith("conteo.csv");
+        assertThat(Files.exists(escrito)).isTrue();
     }
 
     @Test

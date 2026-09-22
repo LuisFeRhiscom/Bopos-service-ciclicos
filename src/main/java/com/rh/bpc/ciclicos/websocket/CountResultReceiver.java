@@ -117,8 +117,18 @@ public class CountResultReceiver {
                     text(message, "percentageDeviation"));
             validate(result);
 
+            // Con BoposSuite caido el conteo no se toca: ni CSV en la carpeta ni reintentos.
+            // Los dos caminos los abre el operario desde la APK, que es quien sabe si va a
+            // volver a intentarlo. Dejar el CSV aqui permitiria cargarlo a mano mientras el
+            // conteo sigue vivo en el dispositivo, y acabaria contado dos veces.
+            if (quiereSubir(result) && !puedeSubir()) {
+                reply(connection, messageId, "OK", null, null,
+                        CountUploadOutcome.sinSuite("BoposSuite no contesta desde el PC"), null);
+                return;
+            }
+
             // El CSV se escribe antes de intentar nada: si el conteo llego, no se pierde
-            // aunque BoposSuite este caido.
+            // aunque BoposSuite falle a mitad.
             Path written = uploadWriter.write(result);
             metrics.recordUploadReceived();
 
@@ -138,6 +148,21 @@ public class CountResultReceiver {
             MDC.remove(LogFields.MESSAGE_ID);
             MDC.remove(LogFields.CLIENT_ID);
         }
+    }
+
+    /** El conteo trae el documento XML: la APK esta pidiendo que se suba. */
+    private boolean quiereSubir(CountResult result) {
+        return result.inventoryXml() != null && !result.inventoryXml().isBlank();
+    }
+
+    /**
+     * BoposSuite contesta.
+     *
+     * <p>Con la subida deshabilitada no se comprueba nada: ese conteo va a la carpeta por
+     * configuracion, y preguntarselo a un servidor no cambiaria el desenlace.</p>
+     */
+    private boolean puedeSubir() {
+        return uploadService.isEmpty() || uploadService.get().suiteAlcanzable();
     }
 
     /**
