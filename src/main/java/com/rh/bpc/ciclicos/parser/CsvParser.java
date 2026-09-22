@@ -16,9 +16,11 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
@@ -39,6 +41,8 @@ public class CsvParser implements FileParser {
     private static final String FORMAT = "CSV";
     /** Marca BOM que Excel antepone en los CSV UTF-8. */
     private static final char BOM = '\uFEFF';
+    /** Separadores que se prueban contra la cabecera cuando el configurado no separa nada. */
+    private static final char[] DELIMITADORES = {';', ',', '\t', '|'};
 
     private final CsvProperties properties;
 
@@ -62,13 +66,14 @@ public class CsvParser implements FileParser {
         CsvProperties.Format cfg = properties.getFormat();
         Charset charset = resolveCharset(cfg.getCharset());
         MessageDigest digest = newDigest();
+        char delimiter = resolveDelimiter(file, charset, cfg);
 
         // La huella se calcula sobre los bytes que se van leyendo: no obliga a un segundo
         // recorrido del archivo.
         try (InputStream input = Files.newInputStream(file);
              DigestInputStream digested = new DigestInputStream(input, digest);
              Reader reader = new BufferedReader(new InputStreamReader(digested, charset));
-             CSVParser parser = buildFormat(cfg).parse(reader)) {
+             CSVParser parser = buildFormat(cfg, delimiter).parse(reader)) {
 
             // Columnas efectivas: la cabecera declarada, o posicionales si no hay cabecera.
             List<String> columns = new ArrayList<>(resolveColumns(parser, cfg));
@@ -78,7 +83,8 @@ public class CsvParser implements FileParser {
                 throw new CsvParseException("archivo sin registros: " + file.getFileName());
             }
             log.debug("CSV parseado file={} columnas={} filas={}", file.getFileName(), columns.size(), rows.size());
-            return new ParsedFile(file, FORMAT, columns, rows, HexFormat.of().formatHex(digest.digest()));
+            return new ParsedFile(file, FORMAT, columns, rows,
+                    HexFormat.of().formatHex(digest.digest()), delimiter);
 
         } catch (CsvParseException e) {
             throw e;
@@ -87,9 +93,9 @@ public class CsvParser implements FileParser {
         }
     }
 
-    private CSVFormat buildFormat(CsvProperties.Format cfg) {
+    private CSVFormat buildFormat(CsvProperties.Format cfg, char delimiter) {
         CSVFormat.Builder builder = CSVFormat.DEFAULT.builder()
-                .setDelimiter(cfg.getDelimiter())
+                .setDelimiter(delimiter)
                 .setQuote(cfg.getQuote())
                 .setQuoteMode(QuoteMode.MINIMAL)
                 .setIgnoreSurroundingSpaces(cfg.isTrimValues())
@@ -116,6 +122,81 @@ public class CsvParser implements FileParser {
             normalized.add(header.isBlank() ? "column_" + (i + 1) : header);
         }
         return normalized;
+    }
+
+
+    /**
+     * Separador con el que se lee este archivo, elegido contra su cabecera.
+     *
+     * <p>El configurado manda mientras separe: solo se cambia por otro que produzca mas
+     * columnas. BoposSuite exporta los conteos con coma y el catalogo con punto y coma, y
+     * un archivo del otro tipo se parseaba entero como una sola columna sin ningun error:
+     * la APK recibia cada fila sin separar, se quedaba sin columna de unidades y su boton
+     * de guardar no tenia donde escribir.</p>
+     */
+    private char resolveDelimiter(Path file, Charset charset, CsvProperties.Format cfg) {
+        String cabecera = firstLine(file, charset);
+        if (cabecera == null || cabecera.isBlank()) {
+            return cfg.getDelimiter();
+        }
+
+        Set<Character> candidatos = new LinkedHashSet<>();
+        candidatos.add(cfg.getDelimiter());
+        for (char c : DELIMITADORES) {
+            candidatos.add(c);
+        }
+
+        char elegido = cfg.getDelimiter();
+        int mejor = countFields(cabecera, cfg.getDelimiter(), cfg.getQuote());
+        for (char candidato : candidatos) {
+            int campos = countFields(cabecera, candidato, cfg.getQuote());
+            if (campos > mejor) {
+                mejor = campos;
+                elegido = candidato;
+            }
+        }
+
+        if (elegido != cfg.getDelimiter()) {
+            log.warn("El CSV no usa el delimitador configurado file={} configurado={} usado={} columnas={}",
+                    file.getFileName(), describe(cfg.getDelimiter()), describe(elegido), mejor);
+        }
+        return elegido;
+    }
+
+    /** Primera linea con contenido, que es la que lleva la cabecera. */
+    private String firstLine(Path file, Charset charset) {
+        try (BufferedReader reader = Files.newBufferedReader(file, charset)) {
+            String linea;
+            while ((linea = reader.readLine()) != null) {
+                if (!linea.isBlank()) {
+                    return stripBom(linea);
+                }
+            }
+            return null;
+        } catch (IOException e) {
+            // Sin cabecera legible no hay nada que decidir: el parseo dira que falla y por que.
+            return null;
+        }
+    }
+
+    /** Campos en que quedaria la linea, sin contar los separadores dentro de comillas. */
+    private int countFields(String linea, char delimiter, char quote) {
+        int campos = 1;
+        boolean entrecomillado = false;
+        for (int i = 0; i < linea.length(); i++) {
+            char c = linea.charAt(i);
+            if (c == quote) {
+                entrecomillado = !entrecomillado;
+            } else if (c == delimiter && !entrecomillado) {
+                campos++;
+            }
+        }
+        return campos;
+    }
+
+    /** El tabulador no se ve en un log: se nombra. */
+    private String describe(char delimiter) {
+        return delimiter == '\t' ? "TAB" : String.valueOf(delimiter);
     }
 
     /** Consume las filas; {@code columns} se completa con nombres posicionales si venia vacia. */

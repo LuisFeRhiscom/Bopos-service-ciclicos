@@ -59,9 +59,9 @@ csv:
     # en bucle de un archivo que falla y que tampoco se puede mover a cuarentena.
     max-attempts: ${CSV_MAX_ATTEMPTS:3}
   format:
-    # Coma: es el formato que exporta BoposSuite, confirmado contra ConteoCiclico_10090.csv.
-    # Con ";" el encabezado entero se parseaba como una sola columna y la APK recibia cada
-    # fila sin separar, perdiendo unidad de medida, lote, vencimiento y "Es Plantilla".
+    # Delimitador preferente. Si la cabecera del archivo separa mejor con otro (";", tab
+    # o "|"), se usa ese: BoposSuite exporta unos conteos con coma y otros con punto y
+    # coma, y el que no coincide se leeria entero como una sola columna.
     delimiter: ","
     quote: "\""
     charset: UTF-8

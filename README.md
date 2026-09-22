@@ -286,7 +286,7 @@ relativas (`./input`) se resuelven contra el directorio de trabajo del proceso.
 | `csv.intake.workers` | | `2` | Workers de procesamiento en paralelo |
 | `csv.intake.queue-capacity` | | `500` | Capacidad de la cola de ingesta |
 | `csv.intake.max-attempts` | `CSV_MAX_ATTEMPTS` | `3` | Intentos sobre un mismo archivo antes de dejarlo quieto |
-| `csv.format.delimiter` | | `;` | Separador de campos |
+| `csv.format.delimiter` | | `;` | Separador preferente. Si la cabecera separa mejor con `;`, `,`, tab o `|`, se usa ese |
 | `csv.format.charset` | | `UTF-8` | Codificación del archivo |
 | `csv.format.header` | | `true` | La primera línea es la cabecera |
 | `csv.format.fail-on-malformed-row` | | `false` | Rechaza el archivo si una fila es irregular |
@@ -310,6 +310,7 @@ relativas (`./input`) se resuelven contra el directorio de trabajo del proceso.
 | `count-upload.enabled` | | `true` | Sube a BoposSuite el conteo que devuelve la APK |
 | `count-upload.spool-path` | | `upload-spool` | Carpeta de las subidas pendientes de reintento, y en `documentos-creados/` los documentos creados para conteos libres |
 | `count-upload.reply-timeout-ms` | | `10000` | Espera del ACK por el desenlace antes de responder "en cola" |
+| `count-upload.probe-timeout-ms` | | `5000` | Espera de la comprobación previa de BoposSuite |
 | `count-upload.retry-interval-ms` | | `60000` | Periodo del barrido que reintenta las subidas |
 | `count-upload.max-attempts` | | `5` | Intentos por conteo antes de dejarlo para gestión manual |
 | `count-upload.retention-ms` | | `86400000` | Edad máxima de una subida pendiente (24 h) |
@@ -317,7 +318,14 @@ relativas (`./input`) se resuelven contra el directorio de trabajo del proceso.
 | `count-upload.queue-capacity` | | `64` | Tope de subidas encoladas a la vez |
 | `server.port` | `SERVER_PORT` | `8085` | Puerto HTTP/WebSocket |
 
-Si el CSV que genere el sistema origen usa coma, basta con `--csv.format.delimiter=","`.
+El separador se comprueba contra la cabecera de cada archivo: el configurado manda salvo
+que otro produzca más columnas. Un CSV con coma se lee bien aunque esté configurado `;`,
+y al revés; el log deja un WARN diciendo cuál se usó.
+
+El separador detectado viaja a la APK en el campo `delimiter` del mensaje, y la APK devuelve
+el conteo con ese mismo separador: BoposSuite empareja el archivo importado con el que
+exportó, y no todos sus documentos salen igual. Una APK anterior al campo lo ignora y sigue
+devolviendo con coma.
 
 ## 5. Cómo probar la detección automática del CSV
 
@@ -569,6 +577,24 @@ Con `status: "OK"` el CSV ya está en disco y los campos del desenlace dicen qu�
 **Nunca se manda `forceFinalize`.** Saltarse el umbral de desviación es una decisión de persona y
 este es un proceso desatendido: con artículos desviados el documento queda abierto.
 
+### 8.2.1 BoposSuite no contesta: `SIN_SUITE`
+
+Antes de tocar un conteo que trae documento XML, el servicio comprueba que BoposSuite responde
+(`count-upload.probe-timeout-ms`). Si no responde, el conteo **no se escribe en `upload/` y no
+entra en el spool de reintentos**, y el ACK lo dice:
+
+```json
+{"type": "COUNT_RESULT_ACK", "status": "OK", "destino": "SIN_SUITE", "detalle": "BoposSuite no contesta desde el PC"}
+```
+
+Decide el operario desde la APK, porque los dos caminos se excluyen: conservar el conteo en el
+dispositivo para reintentar, o entregarlo como archivo. Si el servicio dejara el CSV en la
+carpeta mientras el conteo sigue vivo en el dispositivo, alguien podría cargarlo a mano y el
+conteo entraría dos veces.
+
+La entrega como archivo es el mismo mensaje sin `inventoryXml`: sin documento no hay nada que
+subir, el servicio solo escribe el CSV y responde `destino: "ARCHIVO"`.
+
 ### 8.2.1 Aviso tardío: `COUNT_UPLOAD_RESULT`
 
 La subida no corre en el hilo del WebSocket: son dos llamadas SOAP encadenadas y dejarían muda la
@@ -649,7 +675,7 @@ Cobertura de los componentes críticos (191 pruebas):
 | `CsvWatcherServiceTest` | Detección real vía `WatchService`, filtrado por patrón, no duplicación, detección continua |
 | `DirectorySweeperTest` | Barrido inicial, recuperación de eventos perdidos, directorio inexistente sin caída |
 | `FileStabilityCheckerTest` | Fin de copia, espera de copias en curso, timeout, archivo vacío, archivo desaparecido |
-| `CsvParserTest` | Cabecera, comillas, BOM, líneas vacías, filas irregulares, delimitador, sin cabecera, archivo vacío |
+| `CsvParserTest` | Cabecera, comillas, BOM, líneas vacías, filas irregulares, delimitador configurado y detectado, sin cabecera, archivo vacío |
 | `JsonConverterTest` | Sobre completo, unicidad del `messageId`, tipo configurable, ACK, serialización ISO-8601 |
 | `FileMoverServiceTest` | Movimiento al histórico, no borrado, colisión de nombres, cuarentena, creación de destino |
 | `ClientSessionManagerTest` | Conexiones simultáneas, desconexión, expulsión de muertas e inactivas, metadatos |

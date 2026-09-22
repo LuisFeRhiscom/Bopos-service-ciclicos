@@ -65,6 +65,22 @@ class JsonConverterTest {
     }
 
     @Test
+    @DisplayName("el separador del archivo viaja a la APK: es con el que tiene que devolverlo")
+    void publishesDelimiter() {
+        ParsedFile conPuntoYComa = new ParsedFile(
+                Path.of("/data/input/inventario.csv"), "CSV",
+                List.of("codigo"), List.of(Map.of("codigo", "1001")), null, ';');
+
+        assertThat(converter.toMessage(conPuntoYComa).delimiter()).isEqualTo(";");
+    }
+
+    @Test
+    @DisplayName("sin separador conocido no se publica ninguno, en vez de inventar la coma")
+    void omitsUnknownDelimiter() {
+        assertThat(converter.toMessage(sample()).delimiter()).isNull();
+    }
+
+    @Test
     @DisplayName("sin huella de contenido cada mensaje recibe un identificador aleatorio")
     void messageIdIsRandomWithoutContentHash() {
         assertThat(converter.toMessage(sample()).messageId())

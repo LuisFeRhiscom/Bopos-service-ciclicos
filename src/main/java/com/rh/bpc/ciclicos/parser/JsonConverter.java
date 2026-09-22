@@ -62,7 +62,8 @@ public class JsonConverter implements PayloadConverter {
                 parsedFile.rowCount(),
                 parsedFile.columns(),
                 parsedFile.rows(),
-                webSocketProperties.getAck().isEnabled());
+                webSocketProperties.getAck().isEnabled(),
+                parsedFile.delimiterAsText());
     }
 
     @Override

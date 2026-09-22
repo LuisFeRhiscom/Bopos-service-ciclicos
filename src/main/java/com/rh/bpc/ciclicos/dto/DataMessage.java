@@ -21,6 +21,8 @@ import java.util.Map;
  * @param columns      columnas en su orden original
  * @param records      registros
  * @param ackRequired  si la APK debe confirmar recepcion
+ * @param delimiter    separador del archivo de origen, o null si no se conoce. La APK lo
+ *                     conserva para devolver el conteo en el mismo formato
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record DataMessage(
@@ -32,7 +34,8 @@ public record DataMessage(
         int recordCount,
         List<String> columns,
         List<Map<String, String>> records,
-        boolean ackRequired) {
+        boolean ackRequired,
+        String delimiter) {
 
     public static final String SCHEMA_VERSION = "1.0";
 }

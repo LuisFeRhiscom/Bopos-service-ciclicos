@@ -153,6 +153,53 @@ class CsvParserTest {
     }
 
     @Test
+    @DisplayName("un archivo con otro delimitador se lee igual, no como una sola columna")
+    void detectsDelimiterWhenFileDiffersFromConfig() throws IOException {
+        properties.getFormat().setDelimiter(',');
+        Path file = write("puntoycoma.csv",
+                "Cod. Documento;Sucursal;Codigo Articulo;Unidades;Unidad de Medida\n"
+                        + "10060;115;100004;1;BAR\n");
+
+        ParsedFile parsed = parser.parse(file);
+
+        assertThat(parsed.columns()).containsExactly(
+                "Cod. Documento", "Sucursal", "Codigo Articulo", "Unidades", "Unidad de Medida");
+        assertThat(parsed.rows().get(0).get("Unidades")).isEqualTo("1");
+        assertThat(parsed.delimiter()).isEqualTo(';');
+    }
+
+    @Test
+    @DisplayName("el separador usado viaja en el resultado, para devolver el conteo igual")
+    void reportsDelimiterUsed() throws IOException {
+        properties.getFormat().setDelimiter(',');
+        Path file = write("coma-reportada.csv", "codigo,cantidad\n1001,5\n");
+
+        assertThat(parser.parse(file).delimiter()).isEqualTo(',');
+    }
+
+    @Test
+    @DisplayName("el delimitador configurado manda cuando ambos separan igual de bien")
+    void configuredDelimiterWinsOnTie() throws IOException {
+        properties.getFormat().setDelimiter(',');
+        Path file = write("ambos.csv", "codigo,cantidad\n1001,5\n");
+
+        ParsedFile parsed = parser.parse(file);
+
+        assertThat(parsed.columns()).containsExactly("codigo", "cantidad");
+    }
+
+    @Test
+    @DisplayName("una sola columna real no se parte por un separador que aparezca en los datos")
+    void keepsSingleColumnFileIntact() throws IOException {
+        properties.getFormat().setDelimiter(',');
+        Path file = write("una.csv", "descripcion\nArroz 1kg\n");
+
+        ParsedFile parsed = parser.parse(file);
+
+        assertThat(parsed.columns()).containsExactly("descripcion");
+    }
+
+    @Test
     @DisplayName("genera columnas posicionales cuando no hay cabecera")
     void generatesPositionalColumnsWithoutHeader() throws IOException {
         properties.getFormat().setHeader(false);
